@@ -44,9 +44,10 @@
   #soucet b { color:var(--accent); }
   .kbtn { display:block; width:100%; margin-top:10px; padding:12px; border-radius:6px; border:none; font-weight:bold; cursor:pointer; background:var(--accent); color:#04121a; font-size:1em; }
   .kbtn.sec { background:#1e2c4a; color:var(--text); }
-  #modal { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,.7); z-index:300; }
-  #modalBox { background:var(--card); max-width:350px; margin:15% auto; padding:25px; border-radius:12px; border:1px solid var(--accent); }
-  #modalBox input { width:100%; padding:12px; margin:8px 0; border-radius:6px; border:1px solid #223; background:#000; color:var(--text); font-size:1em; }
+  #modal { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,.7); z-index:300; overflow-y:auto; }
+  #modalBox { background:var(--card); max-width:350px; margin:4vh auto 20px; padding:20px 22px; border-radius:12px; border:1px solid var(--accent); }
+  #modalBox input { width:100%; padding:10px; margin:6px 0; border-radius:6px; border:1px solid #223; background:#000; color:var(--text); font-size:1em; }
+  #modalBox .kbtn { margin-top:8px; padding:10px; }
   .doKosiku { cursor:pointer; border:none; font-size:1em; }
 </style>
 </head>

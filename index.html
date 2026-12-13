@@ -283,8 +283,8 @@
 const CENY = { PRO: 199, MAX: 499, TEAM: 999 };
 const ORDER_EMAIL = 'objednavky@jarvis.cz';
 const ADMIN_EMAILY = ['ytbpetrak7@gmail.com', 'alaalach7@gmail.com', 'petrakpetrak1212@gmail.com'];
-// Google Apps Script - posila potvrzovaci kody e-mailem (viz apps-script-overeni.gs)
-const WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbw7-HriQZnx8dAeuIx7aqzaV0bwvoI-rfT1zkH69KJUcExmU5uTVfcqvU2FXav1iugg/exec';
+// Google Apps Script - posila potvrzovaci kody e-mailem (samostatny script pod jarvissys7)
+const WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbwAKBNVFbuTT-uwWKcrA7ef-6Y0LALbht8ncXSbteLlXmfCmLYJ-cG5nEi2JYHOX7K9/exec';
 let kosik = JSON.parse(localStorage.getItem('jarvis_kosik') || '[]');
 let uzivatel = JSON.parse(localStorage.getItem('jarvis_uzivatel') || 'null');
 // Registr uctu: uctovyKlic -> { ucet, jmeno, email, salt, hash }

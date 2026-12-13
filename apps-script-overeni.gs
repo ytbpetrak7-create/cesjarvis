@@ -1,38 +1,32 @@
 /**
- * J.A.R.V.I.S. - OVERENI E-MAILU PRI VYTVARENI UCTU
- * ===================================================
- * Tento kód patří do STEJNÉHO Google Apps Scriptu, který už web používá
- * (ten s adresou .../AKfycbw7-HriQZnx8dAeuIx7aqzaV0bwvoI-rfT1zkH69KJUcExmU5uTVfcqvU2FXav1iugg/exec).
+ * J.A.R.V.I.S. - OVERENI E-MAILU (samostatny Google Apps Script)
+ * ================================================================
+ * Tohle je CELÝ obsah souboru Code.gs nového (samostatného) projektu
+ * v Google Apps Script – NELEPÍ se do starého scriptu se štítky.
  *
- * JAK NASADIT (2 minuty):
- *  1. Otevri https://script.google.com  -> svuj projekt (ten co ma "zprava" a "pouzit")
- *  2. Do KONCE existujiciho souboru Code.gs prilož tyto funkce (prepis zacatek tohoto souboru)
- *  3. Na ZACATEK existujici funkce doGet(e) pridej DVA radky:
- *
- *        var vysl = overovaciKod(e);
- *        if (vysl) return vysl;
- *
- *  4. Uloz (Ctrl+S) a nasad znovu: Deploy -> Manage deployments -> edit (tužka)
- *     -> Version: New version -> Deploy
- *  5. Zkopiruj novou adresu /exec a zkontroluj, ze je stejna jako WEBAPP_URL v index.html
- *
- * ODESILATEL: e-mail posila Google Apps Script, takze prijde z GMAILU TOHO UCETU,
- * pod kterym script bezi. Kdo to je, zjistis volanim:
- *     .../exec?akce=kdo
- *   (vrati {"ok":true,"ucet":"jmeno@gmail.com"})
- *   Pokud to neni jarvissys7@gmail.com, e-mail prijde z jine adresy - prihlas se
- *   do script.google.com prave uctem jarvissys7 a nasad script znovu.
+ * JAK NASADIT (pod uctem jarvissys7@gmail.com!):
+ *  1. Prihlas se na https://script.google.com JAKO jarvissys7@gmail.com
+ *     (odesilatelem bude prave tenhle ucet - kdo je odesilatelem zjistis
+ *      volanim .../exec?akce=kdo)
+ *  2. Vytvor Novy projekt, do Code.gs vloz tento cely soubor (Ctrl+A, smaz, vloz)
+ *  3. Uloz (Ctrl+S)
+ *  4. Deploy -> New deployment -> Web app
+ *       Execute as: Me
+ *       Who has access: Anyone
+ *     -> Deploy -> Authorize access (kdyz ukaze "Google neoveril tuto
+ *        aplikaci": Advanced -> Go to ... (unsafe) -> Allow) -> Deploy
+ *  5. Zkopiruj adresu /exec a pridej ji do WEBAPP_URL v jarvis-web/index.html
  *
  * CO TO DELA:
- *   akce=overit&email=...   -> vygeneruje 6mistny kod, ulozi ho na 15 minut
- *                               a posle ho mailem na zadany e-mail
- *   akce=overKod&email=...&kod=...  -> overi, sedi-li kod (1 pokus? ne - vraci jen ok/ne)
- *   bez akce / jina akce    -> vrati null, takze se nic nedeje a puvodni script jede dal
+ *   ?akce=overit&email=...              -> vygeneruje 6mistny kod, ulozi ho
+ *                                           na 15 minut a posle mailem
+ *   ?akce=overKod&email=...&kod=...     -> overi, sedi-li kod
+ *   ?akce=kdo                           -> vraci ucet, pod kterym script bezi
  *
  * BEZPECNOST:
  *   - na serveru se uklada jen HAŠ kodu (sha-256), ne samotny kod
  *   - 1 poslani za 60 s na adresu, globalne max 60 poslani za hodinu
- *   - kod platí 15 minut a po overeni se smaze
+ *   - kod plati 15 minut a po overeni se smaze
  */
 
 function odpoved(obj) {
@@ -50,17 +44,18 @@ function hashKodu(text) {
   return s;
 }
 
-function overovaciKod(e) {
+function doGet(e) {
   try {
     var p = (e && e.parameter) || {};
     var akce = p.akce || '';
 
-    // kdo je odesilatelem (ověření, ze script bezi pod jarvissys7)
+    // kdo je odesilatelem
     if (akce === 'kdo') {
       return odpoved({ ok: true, ucet: Session.getEffectiveUser().getEmail() || '(neurceno)' });
     }
-    // jine akce neresime - vrat null a nech bezet puvodni script
-    if (akce !== 'overit' && akce !== 'overKod') return null;
+    if (akce !== 'overit' && akce !== 'overKod') {
+      return odpoved({ ok: false, chyba: 'Neznama akce.' });
+    }
 
     var email = String(p.email || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -76,7 +71,6 @@ function overovaciKod(e) {
       if (ted - posledni < 60000) {
         return odpoved({ ok: false, chyba: 'Kód už byl poslán – počkej chvilku a zkus to znovu.' });
       }
-      // globalni limit (ochrana proti zneuziti)
       var den = Math.floor(ted / 3600000);
       var pocetKey = 'poslano_' + den;
       var pocet = Number(uloziste.getProperty(pocetKey) || 0);
@@ -124,5 +118,5 @@ function overovaciKod(e) {
   } catch (err) {
     return odpoved({ ok: false, chyba: 'Chyba na serveru: ' + err });
   }
-  return null;
+  return odpoved({ ok: false });
 }

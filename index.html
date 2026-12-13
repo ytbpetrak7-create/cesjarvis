@@ -264,8 +264,8 @@
 <div id="modal">
   <div id="modalBox">
     <h3 id="loginNadpis" style="color:var(--accent);margin-bottom:10px;">👤 Přihlášení k účtu</h3>
-    <p id="loginNavod" style="color:var(--muted);font-size:.9em;">Máš už účet? Zadej ho a přihlas se. Ještě nemáš? Klikni na „Vytvořit účet“.</p>
-    <input id="ucet" placeholder="E-mail / název účtu" autocomplete="username" oninput="zmenaUctu()">
+    <p id="loginNavod" style="color:var(--muted);font-size:.9em;">Máš už účet? Zadej e-mail a přihlas se. Ještě nemáš? Klikni na „Vytvořit účet“.</p>
+    <input id="ucet" placeholder="E-mail" autocomplete="username" oninput="zmenaUctu()">
     <input id="heslo" type="password" placeholder="Heslo (min. 4 znaky)" autocomplete="current-password" onkeydown="if(event.key==='Enter')ulozPrihlaseni()">
     <input id="heslo2" type="password" placeholder="Heslo znovu" autocomplete="new-password" style="display:none;" onkeydown="if(event.key==='Enter')ulozPrihlaseni()">
     <div id="loginStav" style="color:var(--muted);font-size:.85em;min-height:1.2em;margin:6px 0 2px;"></div>
@@ -307,7 +307,7 @@ function vykresli() {
     box.innerHTML += '<div class="kpol"><span>' + e + ' — ' + CENY[e] + ' Kč</span><button onclick="odeber(\'' + e + '\')">✕</button></div>';
   });
   document.querySelector('#soucet b').textContent = celkem() + ' Kč';
-  document.getElementById('loginBtn').textContent = uzivatel ? ('👤 ' + uzivatel.jmeno) : '👤 Přihlásit';
+  document.getElementById('loginBtn').textContent = uzivatel ? ('👤 ' + (uzivatel.email || uzivatel.jmeno)) : '👤 Přihlásit';
   const jeAdmin = uzivatel && uzivatel.email && ADMIN_EMAILY.includes(uzivatel.email.toLowerCase().trim());
   document.getElementById('adminBtn').style.display = jeAdmin ? '' : 'none';
   document.getElementById('adminPlan').style.display = jeAdmin ? '' : 'none';
@@ -408,8 +408,8 @@ function nastavRezim(r) {
   const zal = r === 'zalozeni';
   document.getElementById('loginNadpis').textContent = zal ? '🆕 Vytvořit účet' : '👤 Přihlášení k účtu';
   document.getElementById('loginNavod').textContent = zal
-    ? 'Zadej účet (e-mail) a heslo. Účet se uloží jen do tvého prohlížeče.'
-    : 'Máš už účet? Zadej ho a přihlas se. Ještě nemáš? Klikni na „Vytvořit účet“.';
+    ? 'Zadej e-mail a heslo. Účet se uloží jen do tvého prohlížeče.'
+    : 'Máš už účet? Zadej e-mail a přihlas se. Ještě nemáš? Klikni na „Vytvořit účet“.';
   document.getElementById('heslo').placeholder = zal ? 'Heslo (min. 4 znaky)' : 'Heslo';
   document.getElementById('heslo2').style.display = zal ? '' : 'none';
   document.getElementById('heslo2').value = '';
@@ -506,19 +506,26 @@ function hashHesla(heslo, solt) { return sha256(solt + '|' + heslo); }
 
 // ---------------------------------------------------------------- prihlaseni
 function klicUctu(ucet) { return String(ucet || '').trim().toLowerCase(); }
+function jeEmail(t) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(t || '').trim()); }
 function zmenaUctu() {
-  const klic = klicUctu(document.getElementById('ucet').value);
+  document.getElementById('loginChyba').textContent = '';   // pri psani zmiz stará chyba
+  const hodnota = document.getElementById('ucet').value.trim();
   const stav = document.getElementById('loginStav');
-  if (!klic) { stav.textContent = ''; return; }
+  if (!hodnota) { stav.textContent = ''; return; }
+  if (!jeEmail(hodnota)) {
+    stav.textContent = '❗ Tohle není e-mail – piš ve tvaru jmeno@seznam.cz';
+    return;
+  }
+  const klic = klicUctu(hodnota);
   const ma = !!ucety[klic];
   if (rezimPrihlaseni === 'zalozeni') {
     stav.textContent = ma
-      ? '⚠ Účet s tímhle jménem už existuje – raději se přihlas.'
-      : '✅ Jméno je volné – můžeš účet vytvořit.';
+      ? '⚠ Tenhle e-mail už má účet – raději se přihlas.'
+      : '✅ E-mail je volný – můžeš účet vytvořit.';
   } else {
     stav.textContent = ma
-      ? '✅ Účet nalezen – přihlaš se heslem.'
-      : '❌ Účet neexistuje – klikni na „Vytvořit účet“.';
+      ? '✅ E-mail nalezen – přihlaš se heslem.'
+      : '❌ E-mail nemá účet – klikni na „Vytvořit účet“.';
   }
 }
 function ulozPrihlaseni() {
@@ -527,7 +534,8 @@ function ulozPrihlaseni() {
   const chyba = document.getElementById('loginChyba');
   chyba.textContent = '';
   zmenaUctu();   // obnov stavovy radek (treba po neuspesnem prihlaseni)
-  if (!ucet) { chyba.textContent = 'Zadej e-mail nebo název účtu.'; return; }
+  if (!ucet) { chyba.textContent = 'Zadej svůj e-mail.'; return; }
+  if (!jeEmail(ucet)) { chyba.textContent = 'Zadej platný e-mail (např. jmeno@seznam.cz).'; return; }
   const klic = klicUctu(ucet);
   let zaznam = ucety[klic];
   const zal = rezimPrihlaseni === 'zalozeni';
@@ -542,7 +550,7 @@ function ulozPrihlaseni() {
       document.getElementById('heslo2').focus();
       return;
     }
-    if (zaznam) { chyba.textContent = 'Účet už existuje – přihlas se.'; return; }
+    if (zaznam) { chyba.textContent = 'Tenhle e-mail už má účet – přihlas se.'; return; }
     const solt = nahodnySolt();
     zaznam = {
       ucet: ucet,
@@ -556,7 +564,7 @@ function ulozPrihlaseni() {
     localStorage.setItem('jarvis_ucet', JSON.stringify(ucety));
   } else {
     // ---- prihlaseni k existujicimu uctu
-    if (!zaznam) { chyba.textContent = 'Účet neexistuje – klikni na „Vytvořit účet“.'; return; }
+    if (!zaznam) { chyba.textContent = 'E-mail nemá účet – klikni na „Vytvořit účet“.'; return; }
     if (hashHesla(heslo, zaznam.solt) !== zaznam.hash) {
       chyba.textContent = 'Špatné heslo.';
       document.getElementById('heslo').value = '';

@@ -267,9 +267,11 @@
     <p id="loginNavod" style="color:var(--muted);font-size:.9em;">Máš už účet? Zadej e-mail a přihlas se. Ještě nemáš? Klikni na „Vytvořit účet“.</p>
     <input id="ucet" placeholder="E-mail" autocomplete="username" oninput="zmenaUctu()">
     <input id="heslo" type="password" placeholder="Heslo (min. 4 znaky)" autocomplete="current-password" onkeydown="if(event.key==='Enter')ulozPrihlaseni()">
-    <input id="heslo2" type="password" placeholder="Heslo znovu" autocomplete="new-password" style="display:none;" onkeydown="if(event.key==='Enter')ulozPrihlaseni()">
+    <input id="heslo2" type="password" placeholder="Heslo znovu" autocomplete="new-password" style="display:none;" onkeydown="if(event.key==='Enter')odesliKod()">
+    <input id="kod" inputmode="numeric" maxlength="6" placeholder="Kód z e-mailu (6 číslic)" autocomplete="one-time-code" style="display:none;" onkeydown="if(event.key==='Enter')ulozPrihlaseni()">
     <div id="loginStav" style="color:var(--muted);font-size:.85em;min-height:1.2em;margin:6px 0 2px;"></div>
     <div id="loginChyba" style="color:#f66;font-size:.9em;min-height:1.2em;"></div>
+    <button id="loginOdeslatKod" class="kbtn sec" style="display:none;width:100%;margin-bottom:8px;" onclick="odesliKod()">📨 Odeslat potvrzovací kód</button>
     <button id="loginOdeslat" class="kbtn" onclick="ulozPrihlaseni()">Přihlásit</button>
     <button id="loginRezim" class="kbtn sec" onclick="prepniRezim()">Vytvořit účet</button>
     <button class="kbtn sec" onclick="zavriLogin()">Zavřít</button>
@@ -281,6 +283,8 @@
 const CENY = { PRO: 199, MAX: 499, TEAM: 999 };
 const ORDER_EMAIL = 'objednavky@jarvis.cz';
 const ADMIN_EMAILY = ['ytbpetrak7@gmail.com', 'alaalach7@gmail.com', 'petrakpetrak1212@gmail.com'];
+// Google Apps Script - posila potvrzovaci kody e-mailem (viz apps-script-overeni.gs)
+const WEBAPP_URL = 'https://script.google.com/macros/s/AKfycbw7-HriQZnx8dAeuIx7aqzaV0bwvoI-rfT1zkH69KJUcExmU5uTVfcqvU2FXav1iugg/exec';
 let kosik = JSON.parse(localStorage.getItem('jarvis_kosik') || '[]');
 let uzivatel = JSON.parse(localStorage.getItem('jarvis_uzivatel') || 'null');
 // Registr uctu: uctovyKlic -> { ucet, jmeno, email, salt, hash }
@@ -403,16 +407,23 @@ function mailemOtevrit() {
   location.href = 'mailto:' + ORDER_EMAIL + '?subject=Objednávka JARVIS&body=' + encodeURIComponent(textObjednavky(jmeno, email, poznamka));
 }
 let rezimPrihlaseni = 'prihlaseni';   // 'prihlaseni' | 'zalozeni'
+let kodOdeslan = false;               // uz byl poslan potvrzovaci kod?
+let kodPoslanPro = '';                // na jaky e-mail byl kod poslan
 function nastavRezim(r) {
   rezimPrihlaseni = r;
   const zal = r === 'zalozeni';
   document.getElementById('loginNadpis').textContent = zal ? '🆕 Vytvořit účet' : '👤 Přihlášení k účtu';
   document.getElementById('loginNavod').textContent = zal
-    ? 'Zadej e-mail a heslo. Účet se uloží jen do tvého prohlížeče.'
+    ? 'Zadej e-mail a heslo a nech si poslat potvrzovací kód. Bez něj se účet nevytvoří.'
     : 'Máš už účet? Zadej e-mail a přihlas se. Ještě nemáš? Klikni na „Vytvořit účet“.';
   document.getElementById('heslo').placeholder = zal ? 'Heslo (min. 4 znaky)' : 'Heslo';
   document.getElementById('heslo2').style.display = zal ? '' : 'none';
   document.getElementById('heslo2').value = '';
+  document.getElementById('kod').style.display = 'none';
+  document.getElementById('kod').value = '';
+  document.getElementById('loginOdeslatKod').style.display = zal ? '' : 'none';
+  kodOdeslan = false;
+  kodPoslanPro = '';
   document.getElementById('loginOdeslat').textContent = zal ? 'Vytvořit účet' : 'Přihlásit';
   document.getElementById('loginRezim').textContent = zal ? '← Zpět na přihlášení' : 'Vytvořit účet';
   document.getElementById('loginChyba').textContent = '';
@@ -510,6 +521,12 @@ function jeEmail(t) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(t || '').t
 function zmenaUctu() {
   document.getElementById('loginChyba').textContent = '';   // pri psani zmiz stará chyba
   const hodnota = document.getElementById('ucet').value.trim();
+  // zmenil se e-mail? kod poslany na stary e-mail uz neplati
+  if (kodOdeslan && klicUctu(hodnota) !== kodPoslanPro) {
+    kodOdeslan = false; kodPoslanPro = '';
+    document.getElementById('kod').style.display = 'none';
+    document.getElementById('kod').value = '';
+  }
   const stav = document.getElementById('loginStav');
   if (!hodnota) { stav.textContent = ''; return; }
   if (!jeEmail(hodnota)) {
@@ -528,7 +545,63 @@ function zmenaUctu() {
       : '❌ E-mail nemá účet – klikni na „Vytvořit účet“.';
   }
 }
-function ulozPrihlaseni() {
+// ----------------------------------------------------- overeni e-mailem
+function posliZadost(akce, parametry) {
+  // Volani Google Apps Script (posila kód mailem / overuje ho). Pri chybe {ok:false}.
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const casovac = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 20000) : null;
+  const q = Object.keys(parametry).map(k => k + '=' + encodeURIComponent(parametry[k])).join('&');
+  const url = WEBAPP_URL + '?akce=' + encodeURIComponent(akce) + '&' + q + '&_=' + Date.now();
+  return fetch(url, ctrl ? { redirect: 'follow', signal: ctrl.signal } : { redirect: 'follow' })
+    .then(r => r.json())
+    .then(d => { if (casovac) clearTimeout(casovac); return d; })
+    .catch(() => {
+      if (casovac) clearTimeout(casovac);
+      return { ok: false, chyba: 'Ověření e-mailu nefunguje – nelze se spojit se serverem.' };
+    });
+}
+function overiVstupProKod() {
+  // Kontrola vstupu pred odeslanim kodu; vrati {ucet} nebo {chyba}
+  const ucet = document.getElementById('ucet').value.trim();
+  const heslo = document.getElementById('heslo').value;
+  const heslo2 = document.getElementById('heslo2').value;
+  if (!ucet) return { chyba: 'Zadej svůj e-mail.' };
+  if (!jeEmail(ucet)) return { chyba: 'Zadej platný e-mail (např. jmeno@seznam.cz).' };
+  if (String(heslo).length < 4) return { chyba: 'Heslo musí mít alespoň 4 znaky.' };
+  if (heslo !== heslo2) return { chyba: 'Hesla se neshodují, zkuste to znovu.' };
+  if (ucety[klicUctu(ucet)]) return { chyba: 'Tenhle e-mail už má účet – přihlas se.' };
+  return { ucet: ucet };
+}
+async function odesliKod() {
+  const chyba = document.getElementById('loginChyba');
+  const stav = document.getElementById('loginStav');
+  chyba.textContent = '';
+  const v = overiVstupProKod();
+  if (v.chyba) { chyba.textContent = v.chyba; return; }
+  const tl = document.getElementById('loginOdeslatKod');
+  tl.disabled = true; tl.textContent = '⏳ Odesílám…';
+  try {
+    const d = await posliZadost('overit', { email: v.ucet });
+    if (d && d.ok) {
+      kodOdeslan = true;
+      kodPoslanPro = klicUctu(v.ucet);
+      const k = document.getElementById('kod');
+      k.style.display = ''; k.value = ''; k.focus();
+      stav.textContent = '✅ Kód poslán na ' + v.ucet + ' – zkontroluj doručenou poštu (i složku Spam). Platí 15 minut.';
+    } else {
+      chyba.textContent = (d && d.chyba) || 'Ověření e-mailu nefunguje – účet se nevytvořil. Zkus to později.';
+    }
+  } finally {
+    tl.disabled = false; tl.textContent = '📨 Odeslat potvrzovací kód';
+  }
+}
+async function overKod(ucet, kod) {
+  // vrati cele odpovedi serveru ({ok:true} nebo {ok:false,chyba:...})
+  const d = await posliZadost('overKod', { email: ucet, kod: kod });
+  return d && d.ok ? { ok: true } : { ok: false, chyba: (d && d.chyba) || '' };
+}
+
+async function ulozPrihlaseni() {
   const ucet = document.getElementById('ucet').value.trim();
   const heslo = document.getElementById('heslo').value;
   const chyba = document.getElementById('loginChyba');
@@ -551,6 +624,23 @@ function ulozPrihlaseni() {
       return;
     }
     if (zaznam) { chyba.textContent = 'Tenhle e-mail už má účet – přihlas se.'; return; }
+    if (!kodOdeslan) { chyba.textContent = 'Nejdřív si nech poslat potvrzovací kód.'; return; }
+    const kod = document.getElementById('kod').value.trim();
+    if (!/^\d{6}$/.test(kod)) { chyba.textContent = 'Zadej 6místný kód z e-mailu.'; return; }
+    // overeni u serveru - bez spravneho kodu se ucet NEVYTVORI
+    const tl = document.getElementById('loginOdeslat');
+    tl.disabled = true; tl.textContent = '⏳ Ověřuji…';
+    let vysl = { ok: false };
+    try { vysl = await overKod(ucet, kod); }
+    finally { tl.disabled = false; tl.textContent = 'Vytvořit účet'; }
+    if (!vysl.ok) {
+      chyba.textContent = vysl.chyba
+        || 'Kód nesedí nebo vypršel (platí 15 minut). Pošli si nový tlačítkem „Odeslat potvrzovací kód“.';
+      return;
+    }
+    kodOdeslan = false; kodPoslanPro = '';
+    document.getElementById('kod').style.display = 'none';
+    document.getElementById('kod').value = '';
     const solt = nahodnySolt();
     zaznam = {
       ucet: ucet,
@@ -558,6 +648,7 @@ function ulozPrihlaseni() {
       email: ucet.indexOf('@') > 0 ? ucet : '',
       solt: solt,
       hash: hashHesla(heslo, solt),
+      overeno: true,
       vznik: new Date().toLocaleString('cs-CZ')
     };
     ucety[klic] = zaznam;

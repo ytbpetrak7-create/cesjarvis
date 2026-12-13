@@ -263,15 +263,17 @@
 
 <div id="modal">
   <div id="modalBox">
-    <h3 style="color:var(--accent);margin-bottom:10px;">👤 Přihlášení k účtu</h3>
-    <p id="loginNavod" style="color:var(--muted);font-size:.9em;">Zadej svůj účet (e-mail) a heslo. Ještě účet nemáš? Po prvním přihlášení se založí.</p>
+    <h3 id="loginNadpis" style="color:var(--accent);margin-bottom:10px;">👤 Přihlášení k účtu</h3>
+    <p id="loginNavod" style="color:var(--muted);font-size:.9em;">Máš už účet? Zadej ho a přihlas se. Ještě nemáš? Klikni na „Vytvořit účet“.</p>
     <input id="ucet" placeholder="E-mail / název účtu" autocomplete="username" oninput="zmenaUctu()">
     <input id="heslo" type="password" placeholder="Heslo (min. 4 znaky)" autocomplete="current-password" onkeydown="if(event.key==='Enter')ulozPrihlaseni()">
+    <input id="heslo2" type="password" placeholder="Heslo znovu" autocomplete="new-password" style="display:none;" onkeydown="if(event.key==='Enter')ulozPrihlaseni()">
     <div id="loginStav" style="color:var(--muted);font-size:.85em;min-height:1.2em;margin:6px 0 2px;"></div>
     <div id="loginChyba" style="color:#f66;font-size:.9em;min-height:1.2em;"></div>
-    <button class="kbtn" onclick="ulozPrihlaseni()">Přihlásit</button>
+    <button id="loginOdeslat" class="kbtn" onclick="ulozPrihlaseni()">Přihlásit</button>
+    <button id="loginRezim" class="kbtn sec" onclick="prepniRezim()">Vytvořit účet</button>
     <button class="kbtn sec" onclick="zavriLogin()">Zavřít</button>
-    <p style="color:var(--muted);font-size:.8em;margin-top:10px;">⚠ Heslo se nedá obnovit – když ho zapomeneš, založ si nový účet.</p>
+    <p style="color:var(--muted);font-size:.8em;margin-top:10px;">⚠ Heslo se nedá obnovit – když ho zapomeneš, vytvoř si nový účet.</p>
   </div>
 </div>
 
@@ -400,6 +402,26 @@ function mailemOtevrit() {
   const poznamka = document.getElementById('oPozn').value.trim();
   location.href = 'mailto:' + ORDER_EMAIL + '?subject=Objednávka JARVIS&body=' + encodeURIComponent(textObjednavky(jmeno, email, poznamka));
 }
+let rezimPrihlaseni = 'prihlaseni';   // 'prihlaseni' | 'zalozeni'
+function nastavRezim(r) {
+  rezimPrihlaseni = r;
+  const zal = r === 'zalozeni';
+  document.getElementById('loginNadpis').textContent = zal ? '🆕 Vytvořit účet' : '👤 Přihlášení k účtu';
+  document.getElementById('loginNavod').textContent = zal
+    ? 'Zadej účet (e-mail) a heslo. Účet se uloží jen do tvého prohlížeče.'
+    : 'Máš už účet? Zadej ho a přihlas se. Ještě nemáš? Klikni na „Vytvořit účet“.';
+  document.getElementById('heslo').placeholder = zal ? 'Heslo (min. 4 znaky)' : 'Heslo';
+  document.getElementById('heslo2').style.display = zal ? '' : 'none';
+  document.getElementById('heslo2').value = '';
+  document.getElementById('loginOdeslat').textContent = zal ? 'Vytvořit účet' : 'Přihlásit';
+  document.getElementById('loginRezim').textContent = zal ? '← Zpět na přihlášení' : 'Vytvořit účet';
+  document.getElementById('loginChyba').textContent = '';
+  zmenaUctu();
+}
+function prepniRezim() {
+  nastavRezim(rezimPrihlaseni === 'zalozeni' ? 'prihlaseni' : 'zalozeni');
+  document.getElementById('heslo').focus();
+}
 function otevriLogin() {
   if (uzivatel && confirm('Jsi přihlášen jako ' + uzivatel.jmeno + '. Odhlásit?')) {
     uzivatel = null; localStorage.removeItem('jarvis_uzivatel'); vykresli(); return;
@@ -407,8 +429,8 @@ function otevriLogin() {
   if (uzivatel) return;
   document.getElementById('ucet').value = '';
   document.getElementById('heslo').value = '';
-  document.getElementById('loginChyba').textContent = '';
   document.getElementById('loginStav').textContent = '';
+  nastavRezim('prihlaseni');
   document.getElementById('modal').style.display = 'block';
   document.getElementById('ucet').focus();
 }
@@ -488,21 +510,39 @@ function zmenaUctu() {
   const klic = klicUctu(document.getElementById('ucet').value);
   const stav = document.getElementById('loginStav');
   if (!klic) { stav.textContent = ''; return; }
-  stav.textContent = ucety[klic]
-    ? '✅ Účet nalezen – přihlaš se heslem.'
-    : '🆕 Nový účet – po přihlášení se založí.';
+  const ma = !!ucety[klic];
+  if (rezimPrihlaseni === 'zalozeni') {
+    stav.textContent = ma
+      ? '⚠ Účet s tímhle jménem už existuje – raději se přihlas.'
+      : '✅ Jméno je volné – můžeš účet vytvořit.';
+  } else {
+    stav.textContent = ma
+      ? '✅ Účet nalezen – přihlaš se heslem.'
+      : '❌ Účet neexistuje – klikni na „Vytvořit účet“.';
+  }
 }
 function ulozPrihlaseni() {
   const ucet = document.getElementById('ucet').value.trim();
   const heslo = document.getElementById('heslo').value;
   const chyba = document.getElementById('loginChyba');
   chyba.textContent = '';
+  zmenaUctu();   // obnov stavovy radek (treba po neuspesnem prihlaseni)
   if (!ucet) { chyba.textContent = 'Zadej e-mail nebo název účtu.'; return; }
-  if (String(heslo).length < 4) { chyba.textContent = 'Heslo musí mít alespoň 4 znaky.'; return; }
   const klic = klicUctu(ucet);
   let zaznam = ucety[klic];
-  if (!zaznam) {
-    // zakladani noveho uctu - ulozi se jen haš
+  const zal = rezimPrihlaseni === 'zalozeni';
+
+  if (zal) {
+    // ---- vytvoreni noveho uctu (ulozi se jen haš)
+    const heslo2 = document.getElementById('heslo2').value;
+    if (String(heslo).length < 4) { chyba.textContent = 'Heslo musí mít alespoň 4 znaky.'; return; }
+    if (heslo !== heslo2) {
+      chyba.textContent = 'Hesla se neshodují, zkuste to znovu.';
+      document.getElementById('heslo2').value = '';
+      document.getElementById('heslo2').focus();
+      return;
+    }
+    if (zaznam) { chyba.textContent = 'Účet už existuje – přihlas se.'; return; }
     const solt = nahodnySolt();
     zaznam = {
       ucet: ucet,
@@ -514,11 +554,15 @@ function ulozPrihlaseni() {
     };
     ucety[klic] = zaznam;
     localStorage.setItem('jarvis_ucet', JSON.stringify(ucety));
-  } else if (hashHesla(heslo, zaznam.solt) !== zaznam.hash) {
-    chyba.textContent = 'Špatné heslo.';
-    document.getElementById('heslo').value = '';
-    document.getElementById('heslo').focus();
-    return;
+  } else {
+    // ---- prihlaseni k existujicimu uctu
+    if (!zaznam) { chyba.textContent = 'Účet neexistuje – klikni na „Vytvořit účet“.'; return; }
+    if (hashHesla(heslo, zaznam.solt) !== zaznam.hash) {
+      chyba.textContent = 'Špatné heslo.';
+      document.getElementById('heslo').value = '';
+      document.getElementById('heslo').focus();
+      return;
+    }
   }
   uzivatel = { jmeno: zaznam.jmeno, email: zaznam.email };
   localStorage.setItem('jarvis_uzivatel', JSON.stringify(uzivatel));

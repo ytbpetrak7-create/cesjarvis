@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>J.A.R.V.I.S. — Scratch generátor (admin)</title>
+<style>
+  :root { --bg:#0a0e17; --card:#121a2b; --accent:#00d4ff; --orange:#ed7d31; --text:#e8edf5; --muted:#8b98ad; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--bg); color:var(--text); font-family:'Segoe UI',Arial,sans-serif; line-height:1.6; }
+  section { max-width:900px; margin:0 auto; padding:50px 20px; }
+  h1 { color:var(--accent); font-size:1.8em; margin-bottom:6px; }
+  .pod { color:var(--muted); margin-bottom:24px; font-size:.95em; }
+  .zpet { color:var(--accent); text-decoration:none; font-size:.9em; display:inline-block; margin-bottom:14px; }
+  .radek { display:flex; gap:10px; flex-wrap:wrap; }
+  input#zadani { flex:1 1 300px; padding:13px 14px; font-size:16px; border-radius:8px;
+                 border:1px solid #223; background:var(--card); color:var(--text); }
+  input#zadani:focus { outline:none; border-color:var(--accent); }
+  button { padding:13px 24px; font-size:16px; border-radius:8px; border:0; cursor:pointer;
+           font-weight:bold; background:var(--accent); color:#04121a; }
+  button:hover { box-shadow:0 0 18px rgba(0,212,255,.45); }
+  button:disabled { opacity:.5; cursor:wait; box-shadow:none; }
+  #stav { margin:14px 0 4px; min-height:24px; font-size:.92em; color:var(--muted); }
+  #stav.chyba { color:#ff7b7b; }
+  #stav.ok { color:#7dffa8; }
+  .odkazy { margin:8px 0; display:flex; gap:16px; flex-wrap:wrap; }
+  .odkazy a { color:var(--orange); font-size:.9em; }
+  #ramec { width:100%; height:680px; border:0; border-radius:10px; background:#000;
+           display:none; margin-top:10px; }
+  .tip { margin-top:24px; font-size:.85em; color:var(--muted); line-height:1.7; }
+  code { background:var(--card); padding:1px 6px; border-radius:4px; color:var(--accent); }
+  footer { text-align:center; padding:24px; color:var(--muted); border-top:1px solid #1c2740; font-size:.85em; }
+</style>
+</head>
+<body>
+<section id="obsah" style="display:none;">
+  <a class="zpet" href="index.html">← Zpět na web</a>
+  <h1>Scratch generátor</h1>
+  <p class="pod">Napiš větu a projekt se hned vytvoří a spustí v přehrávači. Jen pro adminy, bez Ollamy — generátor běží celý v prohlížeči (Python přes Pyodide).</p>
+  <div class="radek">
+    <input id="zadani" type="text" placeholder="bludiště s myší k sýru" value="bludiště s myší k sýru">
+    <button id="tlacitko" onclick="vytvor()">Vytvořit a spustit</button>
+  </div>
+  <div id="stav"></div>
+  <div class="odkazy">
+    <a id="odkazHtml" href="#" target="_blank" rel="noopener" style="display:none;">Otevřít přehrávač v nové kartě</a>
+    <a id="odkazSb3" href="#" download style="display:none;">Stáhnout .sb3 (do Scratche)</a>
+  </div>
+  <iframe id="ramec" title="Scratch přehrávač"></iframe>
+  <div class="tip">
+    Příklady: <code>bludiste s mysi k syru</code>, <code>honicku s kockou a mysi</code>,
+    <code>kocka skace a sbira mince</code>, <code>raketa ve vesmiru s nepritelem</code>.<br>
+    Diakritika se nemusí řešit, fungují i překlepy jako „scrach“.
+    Projekt se dá stáhnout jako <code>.sb3</code> a nahrát i na scratch.mit.edu.
+  </div>
+</section>
+<footer>J.A.R.V.I.S. • scratch-admin • interní stránka</footer>
+<script>
+(function () {
+  var ADMINY = ['ytbpetrak7@gmail.com', 'alaalach7@gmail.com', 'petrakpetrak1212@gmail.com'];
+  try {
+    var u = JSON.parse(localStorage.getItem('jarvis_uzivatel') || 'null');
+    if (u && u.email && ADMINY.includes(u.email.toLowerCase().trim())) {
+      document.getElementById('obsah').style.display = '';
+      return;
+    }
+  } catch (e) {}
+  location.href = 'index.html';
+})();
+
+var PYODIDE_VER = '0.28.3';
+var PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v' + PYODIDE_VER + '/full/';
+var pyodide = null;
+var jeAdmin = false;
+try {
+  var u = JSON.parse(localStorage.getItem('jarvis_uzivatel') || 'null');
+  jeAdmin = !!(u && u.email && ['ytbpetrak7@gmail.com', 'alaalach7@gmail.com', 'petrakpetrak1212@gmail.com']
+    .includes(u.email.toLowerCase().trim()));
+} catch (e) {}
+
+var stavEl = document.getElementById('stav');
+var ramec = document.getElementById('ramec');
+var tlacitko = document.getElementById('tlacitko');
+var vstup = document.getElementById('zadani');
+var odkazHtml = document.getElementById('odkazHtml');
+var odkazSb3 = document.getElementById('odkazSb3');
+
+function stav(text, trida) {
+  stavEl.textContent = text || '';
+  stavEl.className = trida || '';
+}
+
+function nactiSkript(src) {
+  return new Promise(function (res, rej) {
+    var s = document.createElement('script');
+    s.src = src;
+    s.onload = res;
+    s.onerror = function () { rej(new Error('Nepodařilo se stáhnout ' + src)); };
+    document.head.appendChild(s);
+  });
+}
+
+async function nacistEngine() {
+  if (pyodide) { return pyodide; }
+  stav('Načítám Python engine (Pyodide)...');
+  await nactiSkript(PYODIDE_URL + 'pyodide.js');
+  var py = await loadPyodide({ indexURL: PYODIDE_URL });
+  stav('Stahuji generátor Scratche a Scratch VM...');
+  var soubory = ['admin_scratch.py', 'scratch_vm.min.js'];
+  for (var i = 0; i < soubory.length; i++) {
+    var r = await fetch('scratch/' + soubory[i]);
+    if (!r.ok) { throw new Error('Chybí soubor scratch/' + soubory[i]); }
+    py.FS.writeFile('/home/pyodide/' + soubory[i], new Uint8Array(await r.arrayBuffer()));
+  }
+  pyodide = py;
+  return py;
+}
+
+var PY_KOD = [
+  'import sys, json, os, base64',
+  'if "/home/pyodide" not in sys.path:',
+  '    sys.path.insert(0, "/home/pyodide")',
+  'import admin_scratch',
+  'z = str(zadani_js or "").strip()',
+  'if not z:',
+  '    raise ValueError("Napiš větu pro Scratch.")',
+  'if admin_scratch.rozpoznej(z) != "vytvorit":',
+  '    z = "udelej scratch " + z',
+  'cesta, plan = admin_scratch.vytvor_scratch(z, slozka="/home/pyodide")',
+  'html = admin_scratch.vytvor_html(cesta, slozka="/home/pyodide")',
+  'with open(html, "r", encoding="utf-8") as f:',
+  '    html_text = f.read()',
+  'with open(cesta, "rb") as f:',
+  '    sb3_b64 = base64.b64encode(f.read()).decode("ascii")',
+  'vysledek = json.dumps({"ok": True, "html": html_text, "sb3": sb3_b64, "popis": plan.get("popis", "projekt"), "nazev": os.path.basename(cesta)})'
+].join('\n');
+
+function b64NaBytes(b64) {
+  var bin = atob(b64);
+  var out = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+  return out;
+}
+
+async function vytvor() {
+  var text = vstup.value.trim();
+  if (!text) { stav('Napiš větu pro Scratch.', 'chyba'); return; }
+  tlacitko.disabled = true;
+  odkazHtml.style.display = 'none';
+  odkazSb3.style.display = 'none';
+  ramec.style.display = 'none';
+  try {
+    var py = await nacistEngine();
+    stav('Vytvářím projekt...');
+    py.globals.set('zadani_js', text);
+    await py.runPythonAsync(PY_KOD);
+    var data = JSON.parse(py.globals.get('vysledek'));
+    py.globals.set('vysledek', '');
+    if (odkazHtml.dataset.blob) { URL.revokeObjectURL(odkazHtml.dataset.blob); }
+    if (odkazSb3.dataset.blob) { URL.revokeObjectURL(odkazSb3.dataset.blob); }
+    var htmlBlob = URL.createObjectURL(new Blob([data.html], { type: 'text/html' }));
+    ramec.style.display = 'block';
+    ramec.srcdoc = data.html;
+    odkazHtml.href = htmlBlob;
+    odkazHtml.dataset.blob = htmlBlob;
+    odkazHtml.style.display = 'inline';
+    var sb3Blob = URL.createObjectURL(new Blob([b64NaBytes(data.sb3)], { type: 'application/octet-stream' }));
+    odkazSb3.href = sb3Blob;
+    odkazSb3.dataset.blob = sb3Blob;
+    odkazSb3.download = data.nazev;
+    odkazSb3.style.display = 'inline';
+    odkazSb3.textContent = 'Stáhnout ' + data.nazev + ' (do Scratche)';
+    stav('Hotovo: ' + data.popis + ' Klikni na zelenou vlaječku v přehrávači.', 'ok');
+  } catch (e) {
+    var zprava = String((e && e.message) || e);
+    if (zprava.indexOf('ValueError:') >= 0) { zprava = zprava.split('ValueError:').pop().trim(); }
+    stav('Chyba: ' + zprava, 'chyba');
+  }
+  tlacitko.disabled = false;
+}
+
+vstup.addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') { vytvor(); }
+});
+</script>
+</body>
+</html>

@@ -97,6 +97,7 @@ POSTAVY = [
     ("vcelka", "Včelka", ["vcel", "bee"]),
     ("kralik", "Králík", ["kralik", "zajic", "bunny", "rabbit"]),
     ("medved", "Medvěd", ["medved", "bear"]),
+    ("opice", "Opice", ["opic", "monkey"]),
     ("drak", "Drak", ["drak", "dragon"]),
     ("had", "Had", ["had", "snake", "zmij"]),
     ("pavouk", "Pavouk", ["pavouk", "spider"]),
@@ -133,7 +134,10 @@ def naplanuj(zadani):
             "ovladani mysi", "ovladat mysi", "ovladana mysi", "pomoci mysi",
             "pohyb mysi", "klikanim", "kliknutim", "kurzor", "kursor",
             "sleduje mys", "nasleduje mys", "k mysi", "za mysi")),
-        "sber_slova": any(s in u for s in ("sber", "sbir", "sebrat", "nasbirat",
+        "padani": any(s in u for s in ("padaj", "padat", "pada ", "padaji", "spad",
+                                       "zhora", "z hora", "shora", "z vrchu", "seshora")),
+        "sber_slova": any(s in u for s in ("sber", "sbir", "zbir", "zbira", "zbirat",
+                                           "sebrat", "sebere", "nasbirat", "lapa",
                                            "pocitej", "pocitadlo", "skore", "body")),
         "cil_slova": any(s in u for s in ("dostat", "dostal", "dojit", "dojet", "dobeh",
                                           "konec", "cil", "najit", "zachran", "vysvobod",
@@ -177,11 +181,19 @@ def naplanuj(zadani):
         # cil neni pojmenovany - dej vychozi (syr v bludisti, jinak hvezdu)
         cil = ("syr", "Sýr") if plan["bludiste"] else ("hvezda", "Hvězda")
 
+    # padani predmetu shora (hra na chytani): hrac je dole a pohybuje se
+    # jen doleva/doprava, predmet se objevuje nahore na nahodnem miste
+    plan["padani"] = plan["padani"] and not plan["bludiste"] and not plan["mys_pozadavek"]
+    if plan["padani"]:
+        if cil is None or cil[0] == hrac[0]:
+            cil = ("jablko", "Jablko")
+        plan["skok"] = False
+
     plan["hrac"] = hrac
     plan["cil"] = cil
     plan["nepritel"] = nepritel
-    plan["sber"] = bool(cil and plan["sber_slova"])
-    plan["mys"] = plan["mys_pozadavek"] and not plan["bludiste"]
+    plan["sber"] = bool(cil and (plan["sber_slova"] or plan["padani"]))
+    plan["mys"] = plan["mys_pozadavek"] and not plan["bludiste"] and not plan["padani"]
     if plan["mys"]:
         plan["skok"] = False
 
@@ -199,6 +211,8 @@ def naplanuj(zadani):
     # kratky popis pro Jarvise
     if plan["mys"]:
         jak = "se pohybuje za kurzorem myši"
+    elif plan["padani"]:
+        jak = "se ovládá šipkami doleva a doprava"
     elif plan["bludiste"]:
         jak = "se šipkami prochází bludištěm"
     else:
@@ -209,6 +223,8 @@ def naplanuj(zadani):
     if cil:
         if plan["sber"]:
             veta += f" a sbírá předmět {cil[1]} (počítá se skóre)"
+            if plan["padani"]:
+                veta += f", {cil[1]} padá náhodně shora"
         else:
             veta += f" a vyhraje, když se dotkne předmětu {cil[1]}"
     if nepritel:
@@ -361,6 +377,30 @@ def _pohyb_krok(smer, krok, barva=None):
         kroky.append(_ak(_dotyk_barvy(barva),
                          [("motion_movesteps", {"STEPS": _cislo(-krok)}, {})]))
     return kroky
+
+
+def _xpozice():
+    return ("BLK", "motion_xposition", {}, {})
+
+
+def _ypozice():
+    return ("BLK", "motion_yposition", {}, {})
+
+
+def _je_mensi(blok, hodnota):
+    return ("BLK", "operator_lt", {"OPERAND1": blok, "OPERAND2": _text(hodnota)}, {})
+
+
+def _je_vetsi(blok, hodnota):
+    return ("BLK", "operator_gt", {"OPERAND1": blok, "OPERAND2": _text(hodnota)}, {})
+
+
+def _nebo(a, b):
+    return ("BLK", "operator_or", {"OPERAND1": a, "OPERAND2": b}, {})
+
+
+def _opakuj_dokud(podminka, telo):
+    return ("control_repeat_until", {"CONDITION": podminka, "SUB": ("SUB", telo)}, {})
 
 
 def _konec(text):
@@ -524,6 +564,14 @@ SVG_POSTAVY = {
         '<ellipse cx="30" cy="41" rx="9" ry="7" fill="#E9C9A6"/>'
         '<circle cx="23" cy="30" r="2.6" fill="#222"/><circle cx="37" cy="30" r="2.6" fill="#222"/>'
         '<ellipse cx="30" cy="39" rx="3.2" ry="2.2" fill="#333"/>'),
+    "opice": _svg(
+        '<circle cx="11" cy="28" r="8" fill="#8B5E3C" stroke="#5e3d24" stroke-width="2"/>'
+        '<circle cx="49" cy="28" r="8" fill="#8B5E3C" stroke="#5e3d24" stroke-width="2"/>'
+        '<circle cx="30" cy="30" r="19" fill="#8B5E3C" stroke="#5e3d24" stroke-width="2.5"/>'
+        '<ellipse cx="30" cy="35" rx="14" ry="12" fill="#F1D3B3"/>'
+        '<circle cx="23" cy="29" r="2.6" fill="#222"/><circle cx="37" cy="29" r="2.6" fill="#222"/>'
+        '<ellipse cx="30" cy="39" rx="4" ry="2.6" fill="#C98A6B"/>'
+        '<path d="M23 44 Q30 49 37 44" fill="none" stroke="#7d5a3c" stroke-width="2" stroke-linecap="round"/>'),
     "drak": _svg(
         '<path d="M30 8 Q46 18 44 40 Q38 52 30 50 Q22 52 16 40 Q14 18 30 8 Z" fill="#4CAF50" stroke="#1F6F2E" stroke-width="2.5"/>'
         '<polygon points="22,12 16,2 27,10" fill="#F4C542" stroke="#A8860A" stroke-width="1.5"/>'
@@ -740,6 +788,27 @@ def _skript_hrace(plan, pozice, barva_zdí, cil_nazev):
         ("motion_pointindirection", {"DIRECTION": _cislo(90)}, {}),
         ("looks_sayforsecs", {"SECS": _cislo(2), "MESSAGE": _text(uvod)}, {}),
     ]
+    if plan.get("padani"):
+        kroky = [
+            ("event_whenflagclicked", {}, {}),
+            ("motion_gotoxy", {"X": _cislo(px), "Y": _cislo(py)}, {}),
+            ("looks_sayforsecs", {"SECS": _cislo(2),
+                                  "MESSAGE": _text("Ovládej mě šipkami doleva a doprava!")}, {}),
+        ]
+        telo = [
+            _ak(_klavesa("left arrow"), [
+                ("motion_changexby", {"DX": _cislo(-9)}, {}),
+                _ak(_je_mensi(_xpozice(), -205),
+                    [("motion_setx", {"X": _cislo(-205)}, {})]),
+            ]),
+            _ak(_klavesa("right arrow"), [
+                ("motion_changexby", {"DX": _cislo(9)}, {}),
+                _ak(_je_vetsi(_xpozice(), 205),
+                    [("motion_setx", {"X": _cislo(205)}, {})]),
+            ]),
+        ]
+        kroky.append(_navzdy(telo))
+        return kroky
     if plan["mys"]:
         telo = [
             _smer_na(None),
@@ -787,6 +856,25 @@ def _skript_sberu(plan, cil_pozice):
     ]
 
 
+def _skript_padani(plan):
+    """Predmet se objevi nahore na nahodnem miste, pada dolu a hrac ho chyta."""
+    jmeno_hrace = plan["hrac"][1]
+    return [
+        ("event_whenflagclicked", {}, {}),
+        _navzdy([
+            ("motion_gotoxy", {"X": _nahodne(-190, 190), "Y": _cislo(175)}, {}),
+            _opakuj_dokud(
+                _nebo(_je_mensi(_ypozice(), -165), _dotyk(jmeno_hrace)),
+                [("motion_changeyby", {"DY": _cislo(-4)}, {})]),
+            _ak(_dotyk(jmeno_hrace), [
+                ("data_changevariableby", {"VALUE": _cislo(1)},
+                 {"VARIABLE": ["Skóre", "v_skore"]}),
+                ("control_wait", {"SECS": _cislo(0.2)}, {}),
+            ]),
+        ]),
+    ]
+
+
 def _skript_nepritele(plan, pozice):
     px, py = pozice
     jmeno_hrace = plan["hrac"][1]
@@ -811,6 +899,13 @@ def sestav_projekt(plan):
         poz_cile = bl["cil"]
         poz_nepritele = bl["nepritel"]
         velikost = 55
+    elif plan.get("padani"):
+        pozadi_svg = POZADI_PODLE_TEMATU.get(plan["tema"], POZADI_NEBE)
+        barva_zdi = None
+        poz_hrace = (0, -140)
+        poz_cile = (0, 175)
+        poz_nepritele = (-170, 130)
+        velikost = 100
     else:
         pozadi_svg = POZADI_PODLE_TEMATU.get(plan["tema"], POZADI_NEBE)
         barva_zdi = None
@@ -878,7 +973,10 @@ def sestav_projekt(plan):
     # cil (predmet na dotyk nebo sber)
     if plan["cil"]:
         if plan["sber"]:
-            skripty_cile = [_skript_sberu(plan, poz_cile)]
+            if plan.get("padani"):
+                skripty_cile = [_skript_padani(plan)]
+            else:
+                skripty_cile = [_skript_sberu(plan, poz_cile)]
         else:
             skripty_cile = []
         pridej_postavu(plan["cil"][1], plan["cil"][0], poz_cile, skripty_cile,
@@ -1030,6 +1128,7 @@ if (typeof window.NotVirtualMachine === "undefined") {
         + "a nahrat soubor .sb3 (Soubor - Nahraj projekt).");
 } else {
     var vm = new window.NotVirtualMachine();
+    window.vm = vm;   // pro ladeni v konzoli prohlizece
     // Validace projektu muze v prohlizeci bez "unsafe-eval" projit obema
     // formaty a VM by si pak vybralo starsi SB2. Rozhodneme tedy podle
     // obsahu sami: kdyz ma soubor pole "targets", jde o SB3.
@@ -1209,6 +1308,7 @@ if __name__ == "__main__":
         "vytvor scratch honicku s kockou a mysi",
         "udelej scratch hru, kde kocka skace a sbirame mince",
         "udelej scratch hru s raketou ve vesmiru a nepritelem",
+        "udelej scratch hru, kde opice dole zbira banany ktere padaji nahodne zhora",
     ]
     for zadani in ukazky:
         cesta, plan = vytvor_scratch(zadani, slozka=BASE)

@@ -9,6 +9,7 @@ zadani opravdu chce (bludiste, cil, skok, nepritele, ovladani mysi, skore).
 Vysledek: soubor scratch_*.sb3 (jde otevrit i ve Scratchi) a k nemu HTML
 prehravac, ktery projekt spusti primo v prohlizeci.
 """
+import copy
 import hashlib
 import json
 import os
@@ -139,6 +140,8 @@ def naplanuj(zadani):
         "sber_slova": any(s in u for s in ("sber", "sbir", "zbir", "zbira", "zbirat",
                                            "sebrat", "sebere", "nasbirat", "lapa",
                                            "pocitej", "pocitadlo", "skore", "body")),
+        "rychlost": 4,             # o kolik bodu padne predmet dolu za krok
+        "rychlost_nepritele": 2,   # o kolik bodu se pohne nepritele za krok
         "cil_slova": any(s in u for s in ("dostat", "dostal", "dojit", "dojet", "dobeh",
                                           "konec", "cil", "najit", "zachran", "vysvobod",
                                           "dopravit", "prinest", "donese", "k ", "ke ")),
@@ -197,6 +200,14 @@ def naplanuj(zadani):
     if plan["mys"]:
         plan["skok"] = False
 
+    return _dokonci(plan)
+
+
+def _dokonci(plan):
+    """Doplni nazev souboru a kratky popis projektu podle planu."""
+    hrac = plan["hrac"]
+    cil = plan["cil"]
+    nepritel = plan["nepritel"]
     # nazev souboru (jen pismena bez diakritiky)
     casti = []
     if plan["bludiste"]:
@@ -225,12 +236,153 @@ def naplanuj(zadani):
             veta += f" a sbírá předmět {cil[1]} (počítá se skóre)"
             if plan["padani"]:
                 veta += f", {cil[1]} padá náhodně shora"
+                if plan.get("rychlost", 4) >= 6:
+                    veta += " (rychle)"
+                elif plan.get("rychlost", 4) <= 2:
+                    veta += " (pomalu)"
         else:
             veta += f" a vyhraje, když se dotkne předmětu {cil[1]}"
     if nepritel:
         veta += f". Pozor, {nepritel[1].lower()} ho pronásleduje a nesmí ho chytit"
+    if plan.get("uprava"):
+        veta = "Upraveno: " + veta[0].lower() + veta[1:]
     plan["popis"] = veta
     return plan
+
+
+# ---------------------------------------------------------------------------
+# Uprava posledniho projektu (staci napsat jen co zmenit)
+# ---------------------------------------------------------------------------
+
+_POSLEDNI = {"plan": None}
+
+# pokyny, ktere uz znamenaji upravu stavajiciho projektu
+_UPRAV_PREFIXY = ("uprav", "zmen", "pridej", "pridat", "odeber", "uber", "ubrat",
+                  "smaz", "odstran", "rychlej", "rychle", "pomalej", "pomalu",
+                  "zpomal", "zrychli", "dej tam", "dej mi", "dej ", "chci aby",
+                  "at ", "vetsi", "mensi", "zvetsi", "zmensi", "prejmenuj",
+                  "vymen", "zrus", "predel", "jeste ", "vic ", "min ")
+_UPRAV_SLOVA = ("uprav", "zmen", "pridej", "pridat", "odeber", "uber", "ubrat",
+                "smaz", "odstran", "rychlej", "rychle", "pomalej", "pomalu", "pomalu",
+                "zpomal", "zrychli", "zvetsi", "zmensi", "vetsi", "mensi", "vymen",
+                "zrus", "predel", "prejmenuj", "bez nepritele", "bez skoku",
+                "bez skore", "jeste ", "vic ", "min ")
+_NOVA_SLOVA = ("nova hra", "novou hru", "novy projekt", "novy ", "nove ", "zacni znovu",
+               "od zacatku", "znovu", "jiny projekt", "jinou hru", "jiny ", "jinou ",
+               "reset")
+_HERNI_SLOVA = ("bludist", "labyrint", "honick", "skac", "skok", "padaj", "sbira",
+                "sber", "zbira")
+
+
+def _klic_postavy(tok):
+    """Najde postavu podle jednoho slova (vraci (klic, nazev, slova) nebo None)."""
+    for klic, nazev, slova in POSTAVY:
+        if any(tok.startswith(s) for s in slova):
+            return (klic, nazev, slova)
+    return None
+
+
+def je_uprava(zadani):
+    """True, kdyz je zadani pokyn k uprave posledniho projektu (ne nova hra)."""
+    if not _POSLEDNI["plan"]:
+        return False
+    u = re.sub(r"\s+", " ", _bez(zadani)).strip()
+    if not u:
+        return False
+    if any(s in u for s in _NOVA_SLOVA):
+        return False
+    if u.startswith(("udelej to", "udelej mi to", "udelaj to", "udelej aby", "udelej at",
+                     "udelej aby to", "chci aby", "at ")):
+        return True
+    if _je_scratch(u) or u.startswith(("udelej", "udelaj", "vytvor", "vyrob", "postav",
+                                       "zahraj", "chci hru", "dej mi hru")):
+        return False
+    if u.startswith(_UPRAV_PREFIXY):
+        return True
+    if any(s in u for s in _UPRAV_SLOVA):
+        return True
+    if any(s in u for s in _HERNI_SLOVA):
+        return False
+    nalezy = _najdi_postavy(u)
+    if nalezy and nalezy[0][1] != _POSLEDNI["plan"]["hrac"][0]:
+        return False
+    return True
+
+
+def _vymen_v_textu(zaklad, uprava):
+    """'vymen banan za jablko' / 'udelej z opice psa' - vymeni postavu v zaklade."""
+    dvojice = None
+    m = re.search(r"(?:vymen|zmen|premen|predel)\s+([a-z]+)\s+(?:za|na|ve|v)\s+([a-z]+)", uprava)
+    if m:
+        dvojice = (m.group(1), m.group(2))
+    else:
+        m = re.search(r"udelej z\s+([a-z]+)\s+([a-z]+)", uprava)
+        if m:
+            dvojice = (m.group(1), m.group(2))
+    if not dvojice:
+        return zaklad, uprava
+    stary = _klic_postavy(dvojice[0])
+    novy = _klic_postavy(dvojice[1])
+    if not (stary and novy) or stary[0] == novy[0]:
+        return zaklad, uprava
+    slova_stare = stary[2]
+    slovo_nove = novy[2][0]
+
+    def _vymen_tok(mo):
+        tok = mo.group()
+        if any(tok.startswith(s) for s in slova_stare):
+            return slovo_nove
+        return tok
+
+    return re.sub(r"[a-z0-9]+", _vymen_tok, zaklad), uprava
+
+
+def uprav_plan(uprava):
+    """Upravi posledni plan podle kratkeho pokynu ('rychleji', 'pridej nepritele')."""
+    stary = _POSLEDNI["plan"]
+    if not stary:
+        return naplanuj(uprava)
+    u = re.sub(r"\s+", " ", _bez(uprava)).strip()
+    zaklad = stary.get("zadani", "")
+    zaklad, u = _vymen_v_textu(zaklad, u)
+    plan = naplanuj((zaklad + " " + u).strip())
+    plan["zadani"] = zaklad
+
+    # co uz v projektu nema byt
+    if any(s in u for s in ("bez nepritele", "bez nepratel", "uber nepritele",
+                            "ubrat nepritele", "smaz nepritele", "odstran nepritele",
+                            "zrus nepritele", "odeber nepritele", "bez prisery")):
+        plan["nepritel"] = None
+    if any(s in u for s in ("bez skoku", "bez skakani", "neskakej", "zrus skok",
+                            "odeber skok", "uber skok", "smaz skok")):
+        plan["skok"] = False
+    if any(s in u for s in ("bez skore", "bez pocitani", "nescituj", "bez bodu",
+                            "odeber skore", "uber skore", "zrus skore", "smaz skore")):
+        plan["sber"] = False
+    if any(s in u for s in ("bez padani", "nepadaj", "zrus padani", "uber padani",
+                            "smaz padani")):
+        plan["padani"] = False
+
+    # rychlost
+    rychle = any(s in u for s in ("rychlej", "rychle", "zrychli", "svizn"))
+    pomalu = any(s in u for s in ("pomalej", "pomalu", "zpomal"))
+    if rychle and not pomalu:
+        plan["rychlost"] = min(10, int(plan.get("rychlost", 4)) + 2)
+        plan["rychlost_nepritele"] = min(6, int(plan.get("rychlost_nepritele", 2)) + 1)
+    if pomalu and not rychle:
+        plan["rychlost"] = max(1, int(plan.get("rychlost", 4)) - 2)
+        plan["rychlost_nepritele"] = max(1, int(plan.get("rychlost_nepritele", 2)) - 1)
+
+    # velikost postav
+    vetsi = any(s in u for s in ("vetsi", "zvetsi", "velke", "velky", "velkou"))
+    mensi = any(s in u for s in ("mensi", "zmensi", "male", "maly", "malou"))
+    if vetsi != mensi:
+        zakladni = 55 if plan["bludiste"] else 100
+        stav = float(plan.get("velikost") or zakladni)
+        plan["velikost"] = int(round(max(25, min(300, stav * (1.35 if vetsi else 0.7)))))
+
+    plan["uprava"] = True
+    return _dokonci(plan)
 
 
 # ---------------------------------------------------------------------------
@@ -865,7 +1017,7 @@ def _skript_padani(plan):
             ("motion_gotoxy", {"X": _nahodne(-190, 190), "Y": _cislo(175)}, {}),
             _opakuj_dokud(
                 _nebo(_je_mensi(_ypozice(), -165), _dotyk(jmeno_hrace)),
-                [("motion_changeyby", {"DY": _cislo(-4)}, {})]),
+                [("motion_changeyby", {"DY": _cislo(-plan.get("rychlost", 4))}, {})]),
             _ak(_dotyk(jmeno_hrace), [
                 ("data_changevariableby", {"VALUE": _cislo(1)},
                  {"VARIABLE": ["Skóre", "v_skore"]}),
@@ -883,7 +1035,7 @@ def _skript_nepritele(plan, pozice):
         ("motion_gotoxy", {"X": _cislo(px), "Y": _cislo(py)}, {}),
         _navzdy([
             _smer_na(jmeno_hrace),
-            ("motion_movesteps", {"STEPS": _cislo(2)}, {}),
+            ("motion_movesteps", {"STEPS": _cislo(plan.get("rychlost_nepritele", 2))}, {}),
             _ak(_dotyk(jmeno_hrace), _konec("Chytil jsem tě!")),
         ]),
     ]
@@ -913,6 +1065,8 @@ def sestav_projekt(plan):
         poz_cile = (160, 80)
         poz_nepritele = (-170, 130)
         velikost = 100
+    if plan.get("velikost"):
+        velikost = plan["velikost"]
 
     assets = []
     kost_stage, cesta, data = _kostyma(pozadi_svg, "pozadi", 240, 180)
@@ -1010,8 +1164,16 @@ def sestav_projekt(plan):
 
 
 def vytvor_scratch(zadani, slozka=None):
-    """Vytvori .sb3 projekt podle volneho zadani. Vrati (cesta, plan)."""
-    plan = naplanuj(zadani)
+    """Vytvori .sb3 projekt podle volneho zadani. Vrati (cesta, plan).
+
+    Kdyz uz nejaky projekt existuje a zadani je jen pokyn k uprave
+    ('rychleji', 'pridej nepritele'), upravi se posledni projekt.
+    """
+    if je_uprava(zadani):
+        plan = uprav_plan(zadani)
+    else:
+        plan = naplanuj(zadani)
+    _POSLEDNI["plan"] = copy.deepcopy(plan)
     projekt, assets = sestav_projekt(plan)
     slozka = slozka or BASE
     cesta = os.path.join(slozka, f"scratch_{plan['nazev']}.sb3")
@@ -1318,3 +1480,12 @@ if __name__ == "__main__":
         print("OK", os.path.basename(cesta), "| postav:",
               len(data["targets"]) - 1, "| html:", os.path.basename(html),
               "| vm:", vm_pripraveno(), "|", plan["popis"])
+
+    # uprava posledniho projektu jen kratkym pokynem
+    print("--- upravy ---")
+    vytvor_scratch("udelej scratch hru, kde opice dole zbira banany ktere padaji nahodne zhora",
+                   slozka=BASE)
+    for uprava in ("rychleji", "pridej nepritele", "bez nepritele", "vetsi",
+                   "vymen banan za jablko", "bez skore", "nova hra"):
+        cesta, plan = vytvor_scratch(uprava, slozka=BASE)
+        print("OK", uprava, "->", os.path.basename(cesta), "|", plan["popis"])

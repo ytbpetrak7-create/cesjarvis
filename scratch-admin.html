@@ -37,6 +37,7 @@
   <a class="zpet" href="index.html">← Zpět na web</a>
   <h1>Scratch generátor</h1>
   <p class="pod">Napiš větu a projekt se hned vytvoří a spustí v přehrávači. Jen pro adminy, bez Ollamy — generátor běží celý v prohlížeči (Python přes Pyodide).</p>
+  <p class="pod">Další projekt upravíš jen krátkým pokynem: <code>rychleji</code>, <code>přidej nepřítele</code>, <code>bez skoku</code>, <code>větší</code>, <code>vyměň banán za jablko</code>. Novou hru začneš slovem <code>nova hra</code>.</p>
   <div class="radek">
     <input id="zadani" type="text" placeholder="bludiště s myší k sýru" value="bludiště s myší k sýru">
     <button id="tlacitko" onclick="vytvor()">Vytvořit a spustit</button>
@@ -124,7 +125,9 @@ var PY_KOD = [
   'z = str(zadani_js or "").strip()',
   'if not z:',
   '    raise ValueError("Napiš větu pro Scratch.")',
-  'if admin_scratch.rozpoznej(z) != "vytvorit":',
+  'if admin_scratch.je_uprava(z):',
+  '    pass',
+  'elif admin_scratch.rozpoznej(z) != "vytvorit":',
   '    z = "udelej scratch " + z',
   'cesta, plan = admin_scratch.vytvor_scratch(z, slozka="/home/pyodide")',
   'html = admin_scratch.vytvor_html(cesta, slozka="/home/pyodide")',

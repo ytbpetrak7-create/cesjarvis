@@ -309,7 +309,7 @@
 <div id="oknoHesla">
   <div id="oknoHeslaBox">
     <h3 style="color:var(--accent);margin-bottom:8px;">🔑 Rychlé přihlášení</h3>
-    <p style="color:var(--muted);font-size:.9em;">Zadej jen heslo k účtu <b>ytbpetrak7@gmail.com</b> – na tenhle e-mail ti pak přijde ověřovací kód (v mailu bude jen samotný kód).</p>
+    <p style="color:var(--muted);font-size:.9em;">Zadej jen heslo pro rychlé přihlášení – na <b>ytbpetrak7@gmail.com</b> ti pak přijde ověřovací kód (v mailu bude jen samotný kód).</p>
     <input id="rychleHeslo" type="password" placeholder="Heslo" autocomplete="current-password" onkeydown="if(event.key==='Enter')odesliRychle()">
     <div id="rychleStav" style="color:var(--muted);font-size:.85em;min-height:1.2em;margin:4px 0;"></div>
     <div id="rychleChyba" style="color:#f66;font-size:.9em;min-height:1.2em;"></div>
@@ -511,7 +511,7 @@ function zavriRychle() {
   document.getElementById('ucet').focus();
 }
 async function odesliRychle() {
-  // krok 1: overi heslo proti admin uctu a posle kod na ytbpetrak7@gmail.com
+  // krok 1: heslo overi SERVER (akce=rychle) a posle kod na ytbpetrak7@gmail.com
   const heslo = document.getElementById('rychleHeslo').value;
   const chyba = document.getElementById('rychleChyba');
   const stav = document.getElementById('rychleStav');
@@ -520,34 +520,22 @@ async function odesliRychle() {
   const tl = document.getElementById('rychleOdeslat');
   tl.disabled = true; tl.textContent = '⏳ Ověřuji…';
   try {
-    // solt admin uctu od serveru + haš hesla (stejny postup jako u klasického prihlaseni)
-    const e = await serverUcet(RYCHLE_EMAIL);
-    if (!(e && e.ok && e.existuje)) {
-      chyba.textContent = (e && e.ok)
-        ? 'Rychlé přihlášení není nastavené – chybí účet ytbpetrak7@gmail.com.'
-        : (e && e.chyba) || 'Nelze se spojit se serverem – zkus to za chvilku.';
-      return;
-    }
-    const hash = hashHesla(heslo, e.solt);
-    const d = await posliZadost('prihlas', { email: RYCHLE_EMAIL, hash: hash });
+    // na server posilame jen haš hesla (nikdy ciste heslo)
+    const d = await posliZadost('rychle', { hash: sha256(heslo) });
     if (!(d && d.ok)) {
       chyba.textContent = (d && d.chyba) || 'Přihlášení selhalo – zkus to znovu.';
       document.getElementById('rychleHeslo').select();
       return;
     }
-    // heslo sedi -> poslat kod (v mailu bude jen samotny kod)
-    stav.textContent = '⏳ Posílám kód…';
-    const o = await posliZadost('overit', { email: RYCHLE_EMAIL });
-    if (!(o && o.ok)) {
-      stav.textContent = '';
-      chyba.textContent = (o && o.chyba) || 'Kód se nepodařilo poslat – zkus to za chvilku znovu.';
-      return;
-    }
+    // heslo sedi -> dolozit solt admin uctu (kvuli lokalni zaloze)
+    const e = await serverUcet(RYCHLE_EMAIL);
+    const solt = (e && e.ok && e.solt) ? e.solt : '';
     // okno na heslo zavrit a otevrit okno na kod (klicove okno 2FA)
     document.getElementById('oknoHesla').style.display = 'none';
+    document.getElementById('rychleHeslo').value = '';   // heslo nezustane v okne
     otevriOknoKodu(RYCHLE_EMAIL, {
       online: true, ucet: RYCHLE_EMAIL, klic: klicUctu(RYCHLE_EMAIL),
-      emailUc: RYCHLE_EMAIL, solt: e.solt, hash: hash
+      emailUc: RYCHLE_EMAIL, solt: solt, hash: solt ? hashHesla(heslo, solt) : ''
     });
     document.getElementById('kodStav').textContent =
       '✅ Kód poslán na ytbpetrak7@gmail.com – v e-mailu je jen samotný kód. Platí 15 minut.';

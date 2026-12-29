@@ -18,6 +18,9 @@
  *
  * CO TO DELA:
  *   ?akce=kdo                           -> vraci ucet, pod kterym script bezi
+ *   ?akce=rychle&hash=...               -> RYCHLE PRIHLASENI: jen heslo (bez
+ *                                           e-mailu), haš sedí -> kod poslany
+ *                                           na ytbpetrak7@gmail.com
  *   ?akce=overit&email=...              -> vygeneruje 6mistny kod, ulozi ho
  *                                           na 15 minut a posle mailem
  *   ?akce=overKod&email=...&kod=...     -> overi, sedi-li kod (smaze ho)
@@ -67,6 +70,42 @@ function jeFormatEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ''));
 }
 
+// ----- rychle prihlaseni (JEN heslo, bez e-mailu)
+// Klient posle haš zadaného hesla, server ho porovná s tady uloženým hašem
+// a když sedí, pošle ověřovací kód NA TENHLE E-MAIL (v mailu je jen kód).
+// Haš = sha-256(zadaného hesla). Když chceš heslo změnit, přepočítej
+// haš nového hesla (sha-256) a hoď ho sem místo týhle hodnoty.
+var RYCHLE_EMAIL = 'ytbpetrak7@gmail.com';
+var RYCHLE_HASH = '96067a7838cc36a258f11f457d4b0ca2d5fe60b0b92436116853d41eb832b603'; // sha-256 hesla
+
+// posle 6mistny kod mailem (na adrese email) - spolecne pro overit i rychle
+function posliKod(email, uloziste, ted) {
+  var posledni = Number(uloziste.getProperty('cas_' + email) || 0);
+  if (ted - posledni < 60000) {
+    return { ok: false, chyba: 'Kód už byl poslán – počkej chvilku a zkus to znovu.' };
+  }
+  var den = Math.floor(ted / 3600000);
+  var pocetKey = 'poslano_' + den;
+  var pocet = Number(uloziste.getProperty(pocetKey) || 0);
+  if (pocet >= 60) {
+    return { ok: false, chyba: 'Příliš mnoho poslaných kódů – zkus to později.' };
+  }
+
+  var kod = String(Math.floor(100000 + Math.random() * 900000));
+  uloziste.setProperty('kod_' + email, JSON.stringify({ hash: hashKodu(kod), do: ted + 15 * 60000 }));
+  uloziste.setProperty('cas_' + email, String(ted));
+  uloziste.setProperty(pocetKey, String(pocet + 1));
+
+  MailApp.sendEmail({
+    to: email,
+    // v e-mailu je JEN samotny kod - zadny pozdrav, vysvetleni ani podpis
+    subject: kod,
+    body: kod,
+    name: 'J.A.R.V.I.S.'
+  });
+  return { ok: true };
+}
+
 function doGet(e) {
   try {
     var p = (e && e.parameter) || {};
@@ -77,9 +116,32 @@ function doGet(e) {
       return odpoved({ ok: true, ucet: Session.getEffectiveUser().getEmail() || '(neurceno)' });
     }
 
-    var povolene = ['overit', 'overKod', 'ucet', 'vytvor', 'prihlas'];
+    var povolene = ['rychle', 'overit', 'overKod', 'ucet', 'vytvor', 'prihlas'];
     if (povolene.indexOf(akce) < 0) {
       return odpoved({ ok: false, chyba: 'Neznama akce.' });
+    }
+
+    var uloziste = PropertiesService.getScriptProperties();
+    var ted = Date.now();
+
+    // ---------- rychle prihlaseni: jen heslo (zadny e-mail od uzivatele)
+    if (akce === 'rychle') {
+      var hashZadany = String(p.hash || '').trim().toLowerCase();
+      if (hashZadany !== RYCHLE_HASH) {
+        // ochrana proti hadani: max 10 pokusu za 15 minut
+        var rawR = uloziste.getProperty('pokus_rychle');
+        var pr = rawR ? JSON.parse(rawR) : { pocet: 0, okno: 0 };
+        if (ted - pr.okno > 15 * 60000) pr = { pocet: 0, okno: ted };
+        pr.pocet++;
+        uloziste.setProperty('pokus_rychle', JSON.stringify(pr));
+        if (pr.pocet >= 10) {
+          return odpoved({ ok: false, chyba: 'Příliš mnoho pokusů – zkus to za chvilku (15 minut).' });
+        }
+        return odpoved({ ok: false, chyba: 'Špatné heslo.' });
+      }
+      uloziste.deleteProperty('pokus_rychle');
+      // heslo sedi -> kod prijde na admin e-mail (v mailu je jen samotny kod)
+      return odpoved(posliKod(RYCHLE_EMAIL, uloziste, ted));
     }
 
     var email = String(p.email || '').trim().toLowerCase();
@@ -87,35 +149,9 @@ function doGet(e) {
       return odpoved({ ok: false, chyba: 'Neplatny e-mail.' });
     }
 
-    var uloziste = PropertiesService.getScriptProperties();
-    var ted = Date.now();
-
     // ---------- poslani kodu
     if (akce === 'overit') {
-      var posledni = Number(uloziste.getProperty('cas_' + email) || 0);
-      if (ted - posledni < 60000) {
-        return odpoved({ ok: false, chyba: 'Kód už byl poslán – počkej chvilku a zkus to znovu.' });
-      }
-      var den = Math.floor(ted / 3600000);
-      var pocetKey = 'poslano_' + den;
-      var pocet = Number(uloziste.getProperty(pocetKey) || 0);
-      if (pocet >= 60) {
-        return odpoved({ ok: false, chyba: 'Příliš mnoho poslaných kódů – zkus to později.' });
-      }
-
-      var kod = String(Math.floor(100000 + Math.random() * 900000));
-      uloziste.setProperty('kod_' + email, JSON.stringify({ hash: hashKodu(kod), do: ted + 15 * 60000 }));
-      uloziste.setProperty('cas_' + email, String(ted));
-      uloziste.setProperty(pocetKey, String(pocet + 1));
-
-      MailApp.sendEmail({
-        to: email,
-        // v e-mailu je JEN samotny kod - zadny pozdrav, vysvetleni ani podpis
-        subject: kod,
-        body: kod,
-        name: 'J.A.R.V.I.S.'
-      });
-      return odpoved({ ok: true });
+      return odpoved(posliKod(email, uloziste, ted));
     }
 
     // ---------- overeni kodu (samo o sobe, smaze ho)

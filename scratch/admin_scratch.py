@@ -526,19 +526,21 @@ def _navzdy(telo):
     return ("control_forever", {"SUB": ("SUB", telo)}, {})
 
 
-def _pohyb_krok(smer, krok, barva=None):
+def _pohyb_krok(smer, krok, barva=None, start=None):
     """Otoc se a popojdi. Kdyz je zadana barva zdi, nejdriv sonduje
-    2*krok dopredu: kdyz by se dotkl zdi, vubec se nepohne. Hrac tak
-    zustane od zdi kus dal a zdi se nedotkne."""
+    2*krok dopredu. Kdyz by u zdi skoncil, vrati se na start."""
     kroky = [
         ("motion_pointindirection", {"DIRECTION": _cislo(smer)}, {}),
     ]
     if barva:
         sonda = krok * 2
+        zpet = [("motion_movesteps", {"STEPS": _cislo(-sonda)}, {})]
+        if start:
+            zpet.append(("motion_gotoxy", {"X": _cislo(start[0]), "Y": _cislo(start[1])}, {}))
         kroky += [
             ("motion_movesteps", {"STEPS": _cislo(sonda)}, {}),
             _ak_else(_dotyk_barvy(barva),
-                     [("motion_movesteps", {"STEPS": _cislo(-sonda)}, {})],
+                     zpet,
                      [("motion_movesteps", {"STEPS": _cislo(-krok)}, {})]),
         ]
     else:
@@ -990,7 +992,7 @@ def _skript_hrace(plan, pozice, barva_zdí, cil_nazev):
         for klaves, smer in (("right arrow", 90), ("left arrow", -90),
                              ("up arrow", 0), ("down arrow", 180)):
             telo.append(_ak(_klavesa(klaves),
-                            _pohyb_krok(smer, velikost, barva_zdí)))
+                            _pohyb_krok(smer, velikost, barva_zdí, pozice)))
         if cil_nazev and not plan["sber"]:
             telo.append(_ak(_dotyk(cil_nazev), _konec("Vyhrál jsem!")))
         kroky.append(_navzdy(telo))

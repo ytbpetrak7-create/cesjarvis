@@ -111,6 +111,33 @@ _CILOVE = {"syr", "jablko", "banan", "hvezda", "mince", "dort", "poklad",
            "vlajka", "dum", "ryba", "klic", "mrkev", "kytka", "strom"}
 _NEPRATELE = {"prisera", "duch", "drak", "had", "pavouk"}
 
+# barvy zdi v bludisti: (zacatek slova, #hex)
+_BARVY_ZDI = (
+    ("cerven", "#E53935"),
+    ("modr", "#1E88E5"),
+    ("zelen", "#43A047"),
+    ("zlut", "#FDD835"),
+    ("oranz", "#FB8C00"),
+    ("fialov", "#8E24AA"),
+    ("ruzov", "#EC407A"),
+    ("hned", "#6b4a2b"),
+    ("cern", "#212121"),
+    ("bil", "#FFFFFF"),
+    ("sed", "#9E9E9E"),
+    ("tyrkys", "#00ACC1"),
+    ("zlat", "#C9A227"),
+)
+
+
+def _barva_zdi(u):
+    """Najde v textu barvu zdi (napr. 'modre zdi'). Vrati #hex nebo None."""
+    for m in re.finditer(r"[a-z0-9]+", u):
+        tok = m.group()
+        for zacatek, hexbarva in _BARVY_ZDI:
+            if tok.startswith(zacatek):
+                return hexbarva
+    return None
+
 
 def _najdi_postavy(u):
     """Vrati seznam (pozice, klic, jmeno) podle poradi v textu."""
@@ -146,6 +173,7 @@ def naplanuj(zadani):
                                           "konec", "cil", "najit", "zachran", "vysvobod",
                                           "dopravit", "prinest", "donese", "k ", "ke ")),
         "tema": "nebe",
+        "barva_zdi": _barva_zdi(u),
     }
     if any(s in u for s in ("vesmir", "hvezdy", "kosmos", "planet")):
         plan["tema"] = "vesmir"
@@ -347,6 +375,11 @@ def uprav_plan(uprava):
     zaklad, u = _vymen_v_textu(zaklad, u)
     plan = naplanuj((zaklad + " " + u).strip())
     plan["zadani"] = zaklad
+
+    # barva zdi - co je v pokynu, to plati
+    barva = _barva_zdi(u)
+    if barva:
+        plan["barva_zdi"] = barva
 
     # co uz v projektu nema byt
     if any(s in u for s in ("bez nepritele", "bez nepratel", "uber nepritele",
@@ -832,7 +865,7 @@ POZADI_VESMIR = (
 POZADI_PODLE_TEMATU = {"nebe": POZADI_NEBE, "more": POZADI_MORE, "vesmir": POZADI_VESMIR}
 
 
-def _bludiste(seed, cols=7, rows=5, cell=60, tloustka=10):
+def _bludiste(seed, cols=7, rows=5, cell=60, tloustka=10, barva_zluta=None):
     """Vygeneruje bludiste (vzdy pruchozi) a vrati SVG + pozice ve Scratchi."""
     rng = random.Random(zlib.crc32((seed or "scratch").encode("utf-8")))
     svisla = [[True] * cols for _ in range(rows)]   # prava stena bunky
@@ -891,7 +924,7 @@ def _bludiste(seed, cols=7, rows=5, cell=60, tloustka=10):
 
     x0 = (480 - cols * cell) / 2
     y0 = (360 - rows * cell) / 2
-    barva = "#6b4a2b"
+    barva = barva_zluta or "#6b4a2b"
     casti = ['<rect width="480" height="360" fill="#FFF3D6"/>']
     for r in range(rows + 1):
         for c in range(cols):
@@ -1061,7 +1094,7 @@ def _skript_nepritele(plan, pozice):
 def sestav_projekt(plan):
     """Vrati (project_json_dict, seznam [(cesta_v_zipu, data)])."""
     if plan["bludiste"]:
-        bl = _bludiste(plan["zadani"])
+        bl = _bludiste(plan["zadani"], barva_zluta=plan.get("barva_zdi"))
         pozadi_svg = bl["svg"]
         barva_zdi = bl["barva"]
         poz_hrace = bl["start"]

@@ -378,8 +378,10 @@ def uprav_plan(uprava):
     mensi = any(s in u for s in ("mensi", "zmensi", "male", "maly", "malou"))
     if vetsi != mensi:
         zakladni = 55 if plan["bludiste"] else 100
+        # v bludisti se vetsi mys do ulicecky nevejde, proto strop 60
+        strop = 60 if plan["bludiste"] else 300
         stav = float(plan.get("velikost") or zakladni)
-        plan["velikost"] = int(round(max(25, min(300, stav * (1.35 if vetsi else 0.7)))))
+        plan["velikost"] = int(round(max(25, min(strop, stav * (1.35 if vetsi else 0.7)))))
 
     plan["uprava"] = True
     return _dokonci(plan)
@@ -420,7 +422,7 @@ def _vstup(val, stav, parent):
     """Prevede hodnotu vstupu na format Scratchu."""
     if isinstance(val, tuple) and val:
         typ = val[0]
-        if typ == "SUB":
+        if typ in ("SUB", "SUB2"):
             prvni, _ = _postav(val[1], stav, parent=parent)
             return [2, prvni]
         if typ == "SHADOW":
@@ -439,7 +441,7 @@ def _blok(stav, opcode, inputs_raw, fields, parent, topLevel=False, shadow=False
     bid = f"b{stav['n']}"
     inputs = {}
     for klic, val in (inputs_raw or {}).items():
-        nazev = "SUBSTACK" if klic == "SUB" else klic
+        nazev = {"SUB": "SUBSTACK", "SUB2": "SUBSTACK2"}.get(klic, klic)
         # Scratch VM ma u cekani DURATION (ne SECS) - jinak by vubec necekalo
         if opcode == "control_wait" and nazev == "SECS":
             nazev = "DURATION"
@@ -511,6 +513,11 @@ def _ak(podminka, telo):
     return ("control_if", {"CONDITION": podminka, "SUB": ("SUB", telo)}, {})
 
 
+def _ak_else(podminka, ano, ne):
+    return ("control_if_else", {"CONDITION": podminka,
+                               "SUB": ("SUB", ano), "SUB2": ("SUB2", ne)}, {})
+
+
 def _opakuj(pocet, telo):
     return ("control_repeat", {"TIMES": _kladne(pocet), "SUB": ("SUB", telo)}, {})
 
@@ -520,14 +527,22 @@ def _navzdy(telo):
 
 
 def _pohyb_krok(smer, krok, barva=None):
-    """Otoc se, popojdi a kdyz vstoupis do zdi, vrat se zpatky."""
+    """Otoc se a popojdi. Kdyz je zadana barva zdi, nejdriv sonduje
+    2*krok dopredu: kdyz by se dotkl zdi, vubec se nepohne. Hrac tak
+    zustane od zdi kus dal a zdi se nedotkne."""
     kroky = [
         ("motion_pointindirection", {"DIRECTION": _cislo(smer)}, {}),
-        ("motion_movesteps", {"STEPS": _cislo(krok)}, {}),
     ]
     if barva:
-        kroky.append(_ak(_dotyk_barvy(barva),
-                         [("motion_movesteps", {"STEPS": _cislo(-krok)}, {})]))
+        sonda = krok * 2
+        kroky += [
+            ("motion_movesteps", {"STEPS": _cislo(sonda)}, {}),
+            _ak_else(_dotyk_barvy(barva),
+                     [("motion_movesteps", {"STEPS": _cislo(-sonda)}, {})],
+                     [("motion_movesteps", {"STEPS": _cislo(-krok)}, {})]),
+        ]
+    else:
+        kroky.append(("motion_movesteps", {"STEPS": _cislo(krok)}, {}))
     return kroky
 
 

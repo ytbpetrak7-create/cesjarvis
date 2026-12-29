@@ -48,6 +48,10 @@
   #modalBox { background:var(--card); max-width:350px; margin:4vh auto 20px; padding:20px 22px; border-radius:12px; border:1px solid var(--accent); }
   #modalBox input { width:100%; padding:10px; margin:6px 0; border-radius:6px; border:1px solid #223; background:#000; color:var(--text); font-size:1em; }
   #modalBox .kbtn { margin-top:8px; padding:10px; }
+  #oknoKodu { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,.7); z-index:400; overflow-y:auto; }
+  #oknoKoduBox { background:var(--card); max-width:340px; margin:12vh auto 20px; padding:20px 22px; border-radius:12px; border:1px solid var(--accent); }
+  #oknoKoduBox input { width:100%; padding:10px; margin:6px 0; border-radius:6px; border:1px solid #223; background:#000; color:var(--text); font-size:1.25em; text-align:center; letter-spacing:.35em; }
+  #oknoKoduBox .kbtn { margin-top:8px; padding:10px; }
   #loginStav:empty, #loginChyba:empty { display:none; }   // prazdne radky nezabiraji misto
   .doKosiku { cursor:pointer; border:none; font-size:1em; }
 </style>
@@ -282,6 +286,20 @@
   </div>
 </div>
 
+<!-- male okno na overovaci kod (2. krok prihlaseni - heslo uz sedi) -->
+<div id="oknoKodu">
+  <div id="oknoKoduBox">
+    <h3 style="color:var(--accent);margin-bottom:8px;">🔒 Kód z e-mailu</h3>
+    <p id="kodNavod" style="color:var(--muted);font-size:.9em;"></p>
+    <input id="kod2" inputmode="numeric" maxlength="6" placeholder="6místný kód" autocomplete="one-time-code" onkeydown="if(event.key==='Enter')dokonciKod()">
+    <div id="kodStav" style="color:var(--muted);font-size:.85em;min-height:1.2em;margin:4px 0;"></div>
+    <div id="kodChyba" style="color:#f66;font-size:.9em;min-height:1.2em;"></div>
+    <button id="kodOdeslat" class="kbtn sec" onclick="odesliKodPrihlaseni()">🔁 Poslat kód znovu</button>
+    <button id="kodPotvrdit" class="kbtn" onclick="dokonciKod()">✅ Přihlásit se</button>
+    <button class="kbtn sec" onclick="zavriOknoKodu()">Zrušit</button>
+  </div>
+</div>
+
 <script>
 const CENY = { PRO: 199, MAX: 499, TEAM: 999 };
 const ORDER_EMAIL = 'objednavky@jarvis.cz';
@@ -450,6 +468,91 @@ function otevriLogin() {
   document.getElementById('ucet').focus();
 }
 function zavriLogin() { document.getElementById('modal').style.display = 'none'; }
+
+// ------------------------------------------- male okno na kod (2FA prihlaseni)
+// Po overenihesla se posle kod mailem (v mailu je JEN samotny kod) a teprve
+// po jeho zadani se uzivatel prihlasi. Offline (server nedostupny / ucet jen
+// lokalne) se prihlasi rovnou po hesle, bez kodu.
+let prihlaseni2FA = null;   // rozpracovane prihlaseni cekajici na kod
+
+function otevriOknoKodu(ucet, data) {
+  prihlaseni2FA = data;
+  document.getElementById('kodNavod').innerHTML =
+    'Na <b>' + ucet + '</b> jsem poslal ověřovací kód. V e-mailu je jen samotný ' +
+    'kód (6 číslic), nic jiného. Platí 15 minut.';
+  document.getElementById('kod2').value = '';
+  document.getElementById('kodChyba').textContent = '';
+  document.getElementById('kodStav').textContent =
+    '✅ Kód poslán – zkontroluj doručenou poštu (i složku Spam).';
+  document.getElementById('modal').style.display = 'none';
+  document.getElementById('oknoKodu').style.display = 'block';
+  document.getElementById('kod2').focus();
+}
+function zavriOknoKodu() {
+  document.getElementById('oknoKodu').style.display = 'none';
+  prihlaseni2FA = null;
+  document.getElementById('modal').style.display = 'block';
+  document.getElementById('heslo').focus();
+}
+async function odesliKodPrihlaseni() {
+  // posle znovu kod na e-mail rozpracovaneho prihlaseni
+  if (!prihlaseni2FA) return;
+  const tl = document.getElementById('kodOdeslat');
+  const chyba = document.getElementById('kodChyba');
+  const stav = document.getElementById('kodStav');
+  chyba.textContent = '';
+  stav.textContent = '⏳ Posílám kód…';
+  tl.disabled = true;
+  try {
+    const d = await posliZadost('overit', { email: prihlaseni2FA.ucet });
+    if (d && d.ok) {
+      stav.textContent = '✅ Kód poslán znovu – v e-mailu je jen samotný kód. Platí 15 minut.';
+    } else {
+      stav.textContent = '';
+      chyba.textContent = (d && d.chyba) || 'Kód se nepodařilo poslat – zkus to za chvilku znovu.';
+    }
+  } finally { tl.disabled = false; }
+}
+async function dokonciKod() {
+  // overi kod z e-mailu a dokonci prihlaseni
+  if (!prihlaseni2FA) return;
+  const kod = document.getElementById('kod2').value.trim();
+  const chyba = document.getElementById('kodChyba');
+  chyba.textContent = '';
+  if (!/^\d{6}$/.test(kod)) { chyba.textContent = 'Zadej 6místný kód z e-mailu.'; return; }
+  const tl = document.getElementById('kodPotvrdit');
+  tl.disabled = true; tl.textContent = '⏳ Ověřuji…';
+  try {
+    const v = await overKod(prihlaseni2FA.ucet, kod);
+    if (!(v && v.ok)) {
+      chyba.textContent = (v && v.chyba) || 'Kód nesedí nebo vypršel (platí 15 minut).';
+      document.getElementById('kod2').select();
+      return;
+    }
+    dokonciPrihlaseni(prihlaseni2FA);
+  } finally { tl.disabled = false; tl.textContent = '✅ Přihlásit se'; }
+}
+function dokonciPrihlaseni(p) {
+  // ulozi lokalni zalohu (jen kdyz prisla z serveru) a pusti uzivatele dale
+  if (p.online) {
+    ucety[p.klic] = {
+      ucet: p.emailUc,
+      jmeno: p.emailUc.split('@')[0],
+      email: p.emailUc,
+      solt: p.solt,
+      hash: p.hash,
+      overeno: true,
+      vznik: new Date().toLocaleString('cs-CZ')
+    };
+    localStorage.setItem('jarvis_ucet', JSON.stringify(ucety));
+  }
+  const zaznam = ucety[p.klic];
+  uzivatel = { jmeno: zaznam.jmeno, email: zaznam.email };
+  localStorage.setItem('jarvis_uzivatel', JSON.stringify(uzivatel));
+  prihlaseni2FA = null;
+  document.getElementById('oknoKodu').style.display = 'none';
+  zavriLogin(); vykresli();
+}
 
 // ---------------------------------------------------------------- h hesla
 // sha-256 (postup FIPS 180-4) - heslo se na disk/ulozeni nikdy neuklada ciste
@@ -688,7 +791,7 @@ async function ulozPrihlaseni() {
     };
     localStorage.setItem('jarvis_ucet', JSON.stringify(ucety));
   } else {
-    // ---- prihlaseni: server je pravda, lokalni zaloha jen kdyz je offline
+    // ---- prihlaseni (2FA): nejdriv heslo, pak kod z e-mailu v malym okne
     tl.disabled = true; tl.textContent = '⏳ Přihlašuji…';
     try {
       const e = await serverUcet(ucet);
@@ -701,35 +804,38 @@ async function ulozPrihlaseni() {
           document.getElementById('heslo').focus();
           return;
         }
-        // jmeno/ucet ber z ucetu na serveru (ten je ulozeny malemi pismeny)
+        // heslo sedi -> poslat kod (v mailu bude jen samotny kod)
+        // a otevrit male okno, kde se kod zada; ulozi se AZ po overeni kodu
         const emailUc = (d && d.email) || ucet;
-        // obnov lokalni zalohu (aby slo prihlasit i bez internetu)
-        ucety[klic] = {
-          ucet: emailUc,
-          jmeno: emailUc.split('@')[0],
-          email: emailUc,
-          solt: e.solt,
-          hash: hash,
-          overeno: true,
-          vznik: new Date().toLocaleString('cs-CZ')
-        };
-        localStorage.setItem('jarvis_ucet', JSON.stringify(ucety));
-      } else {
-        // server nema ucet NEBO nedostupny -> lokální zaloha (stare ucty, offline)
-        const zaznam = ucety[klic];
-        if (!zaznam || !zaznam.hash) {
-          chyba.textContent = e.ok
-            ? 'E-mail nemá účet – klikni na „Vytvořit účet“.'
-            : 'Nelze se spojit se serverem a žádný lokální účet není uložený.';
+        const o = await posliZadost('overit', { email: ucet });
+        if (!(o && o.ok)) {
+          chyba.textContent = (o && o.chyba)
+            || 'Kód se nepodařilo poslat – zkus to za chvilku znovu.';
           return;
         }
-        if (hashHesla(heslo, zaznam.solt) !== zaznam.hash) {
-          chyba.textContent = 'Špatné heslo.';
-          document.getElementById('heslo').value = '';
-          document.getElementById('heslo').focus();
-          return;
-        }
+        otevriOknoKodu(ucet, {
+          online: true, ucet: ucet, klic: klic,
+          emailUc: emailUc, solt: e.solt, hash: hash
+        });
+        return;
       }
+      // server nema ucet NEBO nedostupny -> lokální zaloha (stare ucty, offline)
+      const zaznam = ucety[klic];
+      if (!zaznam || !zaznam.hash) {
+        chyba.textContent = e.ok
+          ? 'E-mail nemá účet – klikni na „Vytvořit účet“.'
+          : 'Nelze se spojit se serverem a žádný lokální účet není uložený.';
+        return;
+      }
+      if (hashHesla(heslo, zaznam.solt) !== zaznam.hash) {
+        chyba.textContent = 'Špatné heslo.';
+        document.getElementById('heslo').value = '';
+        document.getElementById('heslo').focus();
+        return;
+      }
+      // offline zaloha: kod poslat nejde -> prihlaseni rovnou po hesle
+      dokonciPrihlaseni({ online: false, klic: klic });
+      return;
     } finally { tl.disabled = false; tl.textContent = textTl; }
   }
   const zaznam = ucety[klic];

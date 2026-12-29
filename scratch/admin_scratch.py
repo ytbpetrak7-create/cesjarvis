@@ -182,7 +182,8 @@ def naplanuj(zadani):
     plan = {
         "zadani": u,
         "bludiste": any(s in u for s in ("bludist", "labyrint", "maze", "bloud")),
-        "skok": any(s in u for s in ("skac", "skok", "jump", "platform", "poskak", "vyskoc")),
+        "skok": any(s in u for s in ("skac", "skakaj", "skace", "skakani", "skok",
+                                      "jump", "platform", "poskak", "vyskoc")),
         "mys_pozadavek": any(s in u for s in (
             "ovladani mysi", "ovladat mysi", "ovladana mysi", "pomoci mysi",
             "pohyb mysi", "klikanim", "kliknutim", "kurzor", "kursor",
@@ -514,7 +515,8 @@ def _blok(stav, opcode, inputs_raw, fields, parent, topLevel=False, shadow=False
     for klic, val in (inputs_raw or {}).items():
         nazev = {"SUB": "SUBSTACK", "SUB2": "SUBSTACK2"}.get(klic, klic)
         # Scratch VM ma u cekani DURATION (ne SECS) - jinak by vubec necekalo
-        if opcode == "control_wait" and nazev == "SECS":
+        # a u mluveni (sayforsecs) je to take DURATION
+        if opcode in ("control_wait", "looks_sayforsecs") and nazev == "SECS":
             nazev = "DURATION"
         inputs[nazev] = _vstup(val, stav, bid)
     pol_fields = {k: _pole(v) for k, v in (fields or {}).items()}

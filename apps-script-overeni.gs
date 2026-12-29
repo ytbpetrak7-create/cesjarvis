@@ -110,14 +110,9 @@ function doGet(e) {
 
       MailApp.sendEmail({
         to: email,
-        subject: 'Potvrzení účtu J.A.R.V.I.S. – kód ' + kod,
-        body:
-          'Ahoj,\n\n' +
-          'kód pro vytvoření účtu J.A.R.V.I.S. (web i aplikace):\n\n' +
-          '        ' + kod + '\n\n' +
-          'Kód platí 15 minut.\n' +
-          'Pokud jsi účet nechtěl(a) vytvořit, tenhle e-mail ignoruj – nic se nestane.\n\n' +
-          'J.A.R.V.I.S.',
+        // v e-mailu je JEN samotny kod - zadny pozdrav, vysvetleni ani podpis
+        subject: kod,
+        body: kod,
         name: 'J.A.R.V.I.S.'
       });
       return odpoved({ ok: true });

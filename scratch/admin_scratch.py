@@ -1567,7 +1567,7 @@ if (typeof window.NotVirtualMachine === "undefined") {
         vlastniCekani(util, ms, null, null);
     };
     vm.runtime._primitives.looks_sayforsecs = function (args, util) {
-        var ms = 1000 * Number(args.SECS);
+        var ms = 1000 * Number(args.DURATION);
         if (!isFinite(ms) || ms < 0) ms = 0;
         var cil = util.target;
         var text = String(args.MESSAGE === undefined ? "" : args.MESSAGE);
@@ -1617,7 +1617,7 @@ if (typeof window.NotVirtualMachine === "undefined") {
         // mel k dispozici (kdyby se mys jeste nedotkla platna)
         vm.postIOData("mouse", {x: 470, y: 30, isDown: false, inCanvas: true,
                                 canvasWidth: 480, canvasHeight: 360});
-        stavEl.textContent = "Projekt nacten. Klikni na zelenou vlajecku.";
+        stavEl.textContent = "✅ Projekt spuštěn – hraj. Zelená vlaječka = restart, Stop = zastavit.";
         zelenav();
     }).catch(function (err) {
         chyba("Projekt se nepodarilo nacist: " + (err && err.message ? err.message : err));
@@ -1625,9 +1625,11 @@ if (typeof window.NotVirtualMachine === "undefined") {
 
     document.getElementById("flag").addEventListener("click", function () {
         zelenav();
+        stavEl.textContent = "▶ Projekt běží – hraj.";
     });
     document.getElementById("stop").addEventListener("click", function () {
         vm.stopAll();
+        stavEl.textContent = "⏹ Zastaveno – klikni na zelenou vlajecku.";
     });
     document.getElementById("full").addEventListener("click", function () {
         var el = document.getElementById("ramecek");

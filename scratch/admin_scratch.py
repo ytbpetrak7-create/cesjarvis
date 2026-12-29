@@ -139,6 +139,31 @@ def _barva_zdi(u):
     return None
 
 
+_CISLA_SLOVA = (("jeden", 1), ("dva", 2), ("tri", 3), ("ctyri", 4), ("pet", 5),
+                ("sest", 6), ("sedm", 7), ("osm", 8), ("devet", 9), ("deset", 10))
+
+
+def _pocet_levelu(u, vychozi=3):
+    """Najde pocet levelu v textu ('udelej 5 levelu', 'tri urovne')."""
+    if not any(s in u for s in ("level", "urovn", "patro", "kolo")):
+        return vychozi
+    m = re.search(r"(\d+)", u)
+    if m:
+        n = int(m.group(1))
+    else:
+        n = vychozi
+        for m in re.finditer(r"[a-z0-9]+", u):
+            tok = m.group()
+            for slovo, cislo in _CISLA_SLOVA:
+                if tok.startswith(slovo):
+                    n = cislo
+                    break
+            else:
+                continue
+            break
+    return max(2, min(8, n))
+
+
 def _najdi_postavy(u):
     """Vrati seznam (pozice, klic, jmeno) podle poradi v textu."""
     out = []
@@ -175,6 +200,7 @@ def naplanuj(zadani):
         "tema": "nebe",
         "barva_zdi": _barva_zdi(u),
     }
+    plan["levely"] = _pocet_levelu(u, 3) if plan["bludiste"] else 1
     if any(s in u for s in ("vesmir", "hvezdy", "kosmos", "planet")):
         plan["tema"] = "vesmir"
     elif any(s in u for s in ("more", "voda", "podvod")):
@@ -270,6 +296,8 @@ def _dokonci(plan):
                     veta += " (pomalu)"
         else:
             veta += f" a vyhraje, když se dotkne předmětu {cil[1]}"
+            if plan["bludiste"] and int(plan.get("levely") or 1) > 1:
+                veta += f" (úrovně: {plan['levely']})"
     if nepritel:
         veta += f". Pozor, {nepritel[1].lower()} ho pronásleduje a nesmí ho chytit"
     if plan.get("uprava"):
@@ -380,6 +408,16 @@ def uprav_plan(uprava):
     barva = _barva_zdi(u)
     if barva:
         plan["barva_zdi"] = barva
+
+    # pocet levelu v bludisti
+    if plan["bludiste"] and any(s in u for s in ("level", "urovn", "patro")):
+        stav = int(stary.get("levely") or 1)
+        if any(s in u for s in ("uber", "mene", "odeber", "smaz", "zrus", "ubrat")):
+            plan["levely"] = max(1, stav - 1)
+        elif any(s in u for s in ("pridej", "vic", "jeste", "vice")):
+            plan["levely"] = min(8, stav + 1)
+        else:
+            plan["levely"] = _pocet_levelu(u, stav)
 
     # co uz v projektu nema byt
     if any(s in u for s in ("bez nepritele", "bez nepratel", "uber nepritele",
@@ -531,6 +569,37 @@ def _dotyk_barvy(barva):
     return ("BLK", "sensing_touchingcolor", {"COLOR": [1, [9, barva]]}, {})
 
 
+def _promenna(klic, nazev):
+    return ("BLK", "data_variable", {}, {"VARIABLE": [nazev, klic]})
+
+
+def _polozka(seznam, klic, index=1):
+    """Blok 'prvek ze seznamu' jako reporter."""
+    return ("BLK", "data_itemoflist", {"INDEX": _cislo(index)},
+            {"LIST": [seznam, klic]})
+
+
+def _nastav_promennou(klic, nazev, hodnota):
+    return ("data_setvariableto", {"VALUE": hodnota},
+            {"VARIABLE": [nazev, klic]})
+
+
+def _zmen_promennou(klic, nazev, hodnota):
+    return ("data_changevariableby", {"VALUE": hodnota},
+            {"VARIABLE": [nazev, klic]})
+
+
+def _pozadi(nazev):
+    return ("looks_switchbackdropto",
+            {"BACKDROP": ("SHADOW", "looks_backdrops", {"BACKDROP": nazev})}, {})
+
+
+def _vysilani(klic, nazev):
+    return ("event_broadcast",
+            {"BROADCAST_OPTION": ("SHADOW", "event_broadcast_menu",
+                                  {"BROADCAST_OPTION": [nazev, klic]})}, {})
+
+
 def _smer_na(nazev):
     """Blok 'smeruj na ...' (je to prikaz, ne reporter)."""
     return ("motion_pointtowards",
@@ -559,6 +628,11 @@ def _navzdy(telo):
     return ("control_forever", {"SUB": ("SUB", telo)}, {})
 
 
+def _hodnota(v):
+    """Cislo jako literál, nebo uz hotovy blok (reporter)."""
+    return v if isinstance(v, tuple) else _cislo(v)
+
+
 def _pohyb_krok(smer, krok, barva=None, start=None):
     """Otoc se a popojdi. Kdyz je zadana barva zdi, nejdriv sonduje
     2*krok dopredu. Kdyz by u zdi skoncil, vrati se na start."""
@@ -569,7 +643,7 @@ def _pohyb_krok(smer, krok, barva=None, start=None):
         sonda = krok * 2
         zpet = [("motion_movesteps", {"STEPS": _cislo(-sonda)}, {})]
         if start:
-            zpet.append(("motion_gotoxy", {"X": _cislo(start[0]), "Y": _cislo(start[1])}, {}))
+            zpet.append(("motion_gotoxy", {"X": _hodnota(start[0]), "Y": _hodnota(start[1])}, {}))
         kroky += [
             ("motion_movesteps", {"STEPS": _cislo(sonda)}, {}),
             _ak_else(_dotyk_barvy(barva),
@@ -955,6 +1029,15 @@ def _bludiste(seed, cols=7, rows=5, cell=60, tloustka=10, barva_zluta=None):
             "cil": stred(cil_bunka), "nepritel": stred(nepr_bunka)}
 
 
+def _bludiste_levely(seed, pocet, barva_zluta=None):
+    """Vice bludist (urovni) pro jednu hru - kazda uroven je jina."""
+    out = []
+    for i in range(max(1, int(pocet or 1))):
+        vstup = seed if i == 0 else f"{seed} #{i + 1}"
+        out.append(_bludiste(vstup, barva_zluta=barva_zluta))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Sestaveni projektu
 # ---------------------------------------------------------------------------
@@ -974,18 +1057,41 @@ def _kostyma(svg_text, jmeno, cx=30, cy=30):
     return zaznam, f"assets/{md5}.svg", data
 
 
+def _skripty_cil_levelu(pozice):
+    """Cil (syr) je pokazde u cile aktualni urovne."""
+    px, py = pozice
+    uroven = _promenna("v_uroven", "Úroveň")
+    return [
+        [("event_whenflagclicked", {}, {}),
+         ("motion_gotoxy", {"X": _cislo(px), "Y": _cislo(py)}, {})],
+        [("event_whenbroadcastreceived", {}, {"BROADCAST_OPTION": ["Dalsi", "b_dalsi"]}),
+         ("motion_gotoxy", {"X": _polozka("CilX", "l_cilx", uroven),
+                            "Y": _polozka("CilY", "l_cily", uroven)}, {})],
+    ]
+
+
 def _skript_hrace(plan, pozice, barva_zdí, cil_nazev):
     px, py = pozice
     velikost = 4 if plan["bludiste"] else 8
+    levely = int(plan.get("levely") or 1) if plan["bludiste"] else 1
     uvod = "Ovládej mě šipkami!"
     if plan["skok"]:
         uvod += " Skákej mezerníkem."
     if cil_nazev and not plan["sber"]:
         uvod = f"Dostaň se až k předmětu {cil_nazev}!"
+    if plan["bludiste"] and levely > 1 and cil_nazev and not plan["sber"]:
+        uvod = f"Projdi všechna bludiště a dostaň se k předmětu {cil_nazev}!"
     if plan["mys"]:
         uvod = "Jdu za kurzorem myši!"
     kroky = [
         ("event_whenflagclicked", {}, {}),
+    ]
+    if levely > 1:
+        kroky += [
+            _nastav_promennou("v_uroven", "Úroveň", _cislo(1)),
+            _pozadi("bludiste1"),
+        ]
+    kroky += [
         ("motion_gotoxy", {"X": _cislo(px), "Y": _cislo(py)}, {}),
         ("motion_pointindirection", {"DIRECTION": _cislo(90)}, {}),
         ("looks_sayforsecs", {"SECS": _cislo(2), "MESSAGE": _text(uvod)}, {}),
@@ -1021,13 +1127,33 @@ def _skript_hrace(plan, pozice, barva_zdí, cil_nazev):
             telo.append(_ak(_dotyk(cil_nazev), _konec("Vyhrál jsem!")))
         kroky.append(_navzdy(telo))
     else:
+        start = pozice
+        if levely > 1:
+            uroven = _promenna("v_uroven", "Úroveň")
+            start = (_polozka("StartX", "l_startx", uroven),
+                     _polozka("StartY", "l_starty", uroven))
         telo = []
         for klaves, smer in (("right arrow", 90), ("left arrow", -90),
                              ("up arrow", 0), ("down arrow", 180)):
             telo.append(_ak(_klavesa(klaves),
-                            _pohyb_krok(smer, velikost, barva_zdí, pozice)))
+                            _pohyb_krok(smer, velikost, barva_zdí, start)))
         if cil_nazev and not plan["sber"]:
-            telo.append(_ak(_dotyk(cil_nazev), _konec("Vyhrál jsem!")))
+            if levely > 1:
+                uroven = _promenna("v_uroven", "Úroveň")
+                dalsi = [
+                    _zmen_promennou("v_uroven", "Úroveň", _cislo(1)),
+                    ("looks_nextbackdrop", {}, {}),
+                    _vysilani("b_dalsi", "Dalsi"),
+                    ("motion_gotoxy", {"X": _polozka("StartX", "l_startx", uroven),
+                                       "Y": _polozka("StartY", "l_starty", uroven)}, {}),
+                    ("looks_sayforsecs", {"SECS": _cislo(0.7),
+                                          "MESSAGE": _text("Další bludiště!")}, {}),
+                ]
+                telo.append(_ak(_dotyk(cil_nazev),
+                                [_ak_else(_je_mensi(uroven, levely),
+                                          dalsi, _konec("Vyhrál jsem!"))]))
+            else:
+                telo.append(_ak(_dotyk(cil_nazev), _konec("Vyhrál jsem!")))
         kroky.append(_navzdy(telo))
     return kroky
 
@@ -1093,8 +1219,11 @@ def _skript_nepritele(plan, pozice):
 
 def sestav_projekt(plan):
     """Vrati (project_json_dict, seznam [(cesta_v_zipu, data)])."""
+    levely = int(plan.get("levely") or 1) if plan["bludiste"] else 1
+    bl_all = []
     if plan["bludiste"]:
-        bl = _bludiste(plan["zadani"], barva_zluta=plan.get("barva_zdi"))
+        bl_all = _bludiste_levely(plan["zadani"], levely, barva_zluta=plan.get("barva_zdi"))
+        bl = bl_all[0]
         pozadi_svg = bl["svg"]
         barva_zdi = bl["barva"]
         poz_hrace = bl["start"]
@@ -1119,17 +1248,36 @@ def sestav_projekt(plan):
         velikost = plan["velikost"]
 
     assets = []
-    kost_stage, cesta, data = _kostyma(pozadi_svg, "pozadi", 240, 180)
+    kost_stage, cesta, data = _kostyma(pozadi_svg, "bludiste1" if levely > 1 else "pozadi",
+                                       240, 180)
     assets.append((cesta, data))
+    stage_kostymy = [kost_stage]
+    for i, b in enumerate(bl_all[1:], start=2):
+        k, c, d = _kostyma(b["svg"], f"bludiste{i}", 240, 180)
+        stage_kostymy.append(k)
+        assets.append((c, d))
+
+    stage_vars = {"v_skore": ["Skóre", 0]} if plan["sber"] else {}
+    stage_lists = {}
+    stage_broadcasts = {}
+    if levely > 1:
+        stage_vars["v_uroven"] = ["Úroveň", 1]
+        stage_lists = {
+            "l_startx": ["StartX", [b["start"][0] for b in bl_all]],
+            "l_starty": ["StartY", [b["start"][1] for b in bl_all]],
+            "l_cilx": ["CilX", [b["cil"][0] for b in bl_all]],
+            "l_cily": ["CilY", [b["cil"][1] for b in bl_all]],
+        }
+        stage_broadcasts = {"b_dalsi": "Dalsi"}
 
     stage = {
         "isStage": True,
         "name": "Stage",
-        "variables": {"v_skore": ["Skóre", 0]} if plan["sber"] else {},
-        "lists": {}, "broadcasts": {},
+        "variables": stage_vars,
+        "lists": stage_lists, "broadcasts": stage_broadcasts,
         "blocks": {}, "comments": {},
         "currentCostume": 0,
-        "costumes": [kost_stage],
+        "costumes": stage_kostymy,
         "sounds": [],
         "volume": 100,
         "layerOrder": 0,
@@ -1181,6 +1329,8 @@ def sestav_projekt(plan):
                 skripty_cile = [_skript_padani(plan)]
             else:
                 skripty_cile = [_skript_sberu(plan, poz_cile)]
+        elif levely > 1:
+            skripty_cile = _skripty_cil_levelu(poz_cile)
         else:
             skripty_cile = []
         pridej_postavu(plan["cil"][1], plan["cil"][0], poz_cile, skripty_cile,
@@ -1193,6 +1343,13 @@ def sestav_projekt(plan):
                        rotace="all around", vrstva=3)
 
     monitors = []
+    if levely > 1:
+        monitors.append({
+            "id": "v_uroven", "mode": "default", "opcode": "data_variable",
+            "params": {"VARIABLE": "Úroveň"}, "spriteName": None, "value": 1,
+            "width": 0, "height": 0, "x": 5, "y": 5, "visible": True,
+            "sliderMin": 0, "sliderMax": 100, "isDiscrete": True,
+        })
     if plan["sber"]:
         monitors.append({
             "id": "v_skore", "mode": "default", "opcode": "data_variable",

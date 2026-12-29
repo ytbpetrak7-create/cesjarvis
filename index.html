@@ -52,6 +52,10 @@
   #oknoKoduBox { background:var(--card); max-width:340px; margin:12vh auto 20px; padding:20px 22px; border-radius:12px; border:1px solid var(--accent); }
   #oknoKoduBox input { width:100%; padding:10px; margin:6px 0; border-radius:6px; border:1px solid #223; background:#000; color:var(--text); font-size:1.25em; text-align:center; letter-spacing:.35em; }
   #oknoKoduBox .kbtn { margin-top:8px; padding:10px; }
+  #oknoHesla { display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,.7); z-index:400; overflow-y:auto; }
+  #oknoHeslaBox { background:var(--card); max-width:340px; margin:14vh auto 20px; padding:20px 22px; border-radius:12px; border:1px solid var(--accent); }
+  #oknoHeslaBox input { width:100%; padding:10px; margin:6px 0; border-radius:6px; border:1px solid #223; background:#000; color:var(--text); font-size:1.05em; }
+  #oknoHeslaBox .kbtn { margin-top:8px; padding:10px; }
   #loginStav:empty, #loginChyba:empty { display:none; }   // prazdne radky nezabiraji misto
   .doKosiku { cursor:pointer; border:none; font-size:1em; }
 </style>
@@ -280,6 +284,7 @@
     <div id="loginChyba" style="color:#f66;font-size:.9em;min-height:1.2em;"></div>
     <button id="loginOdeslatKod" class="kbtn sec" style="display:none;width:100%;margin-bottom:8px;" onclick="odesliKod()">📨 Odeslat potvrzovací kód</button>
     <button id="loginOdeslat" class="kbtn" onclick="ulozPrihlaseni()">Přihlásit</button>
+    <button id="loginRychle" class="kbtn sec" onclick="otevriRychle()">🔑 Rychlé přihlášení – jen heslo</button>
     <button id="loginRezim" class="kbtn sec" onclick="prepniRezim()">Vytvořit účet</button>
     <button class="kbtn sec" onclick="zavriLogin()">Zavřít</button>
     <p style="color:var(--muted);font-size:.8em;margin-top:10px;">⚠ Heslo se nedá obnovit – když ho zapomeneš, vytvoř si nový účet.</p>
@@ -297,6 +302,19 @@
     <button id="kodOdeslat" class="kbtn sec" onclick="odesliKodPrihlaseni()">🔁 Poslat kód znovu</button>
     <button id="kodPotvrdit" class="kbtn" onclick="dokonciKod()">✅ Přihlásit se</button>
     <button class="kbtn sec" onclick="zavriOknoKodu()">Zrušit</button>
+  </div>
+</div>
+
+<!-- rychle prihlaseni: JEN heslo (bez e-mailu), pak kod na ytbpetrak7@gmail.com -->
+<div id="oknoHesla">
+  <div id="oknoHeslaBox">
+    <h3 style="color:var(--accent);margin-bottom:8px;">🔑 Rychlé přihlášení</h3>
+    <p style="color:var(--muted);font-size:.9em;">Zadej jen heslo k účtu <b>ytbpetrak7@gmail.com</b> – na tenhle e-mail ti pak přijde ověřovací kód (v mailu bude jen samotný kód).</p>
+    <input id="rychleHeslo" type="password" placeholder="Heslo" autocomplete="current-password" onkeydown="if(event.key==='Enter')odesliRychle()">
+    <div id="rychleStav" style="color:var(--muted);font-size:.85em;min-height:1.2em;margin:4px 0;"></div>
+    <div id="rychleChyba" style="color:#f66;font-size:.9em;min-height:1.2em;"></div>
+    <button id="rychleOdeslat" class="kbtn" onclick="odesliRychle()">📨 Odeslat kód</button>
+    <button class="kbtn sec" onclick="zavriRychle()">Zrušit</button>
   </div>
 </div>
 
@@ -444,6 +462,7 @@ function nastavRezim(r) {
   document.getElementById('kod').style.display = 'none';
   document.getElementById('kod').value = '';
   document.getElementById('loginOdeslatKod').style.display = zal ? '' : 'none';
+  document.getElementById('loginRychle').style.display = zal ? 'none' : '';
   kodOdeslan = false;
   kodPoslanPro = '';
   document.getElementById('loginOdeslat').textContent = zal ? 'Vytvořit účet' : 'Přihlásit';
@@ -469,6 +488,72 @@ function otevriLogin() {
 }
 function zavriLogin() { document.getElementById('modal').style.display = 'none'; }
 
+// ------------------------------------- rychle prihlaseni (JEN heslo, bez e-mailu)
+// Oddelene od klasiceho prihlaseni: zadá se jen heslo k admin uctu, na
+// ytbpetrak7@gmail.com prijde kod (v mailu je jen samotny kod) a po jeho
+// zadani je uzivatel prihlasen jako admin. Obojí okno jde zavrit (Zrušit).
+const RYCHLE_EMAIL = 'ytbpetrak7@gmail.com';   // admin ucet - na nej chodi kod
+let rychleMod = false;                        // prave bezi rychle prihlaseni?
+
+function otevriRychle() {
+  rychleMod = true;
+  document.getElementById('modal').style.display = 'none';
+  document.getElementById('oknoHesla').style.display = 'block';
+  document.getElementById('rychleHeslo').value = '';
+  document.getElementById('rychleChyba').textContent = '';
+  document.getElementById('rychleStav').textContent = '';
+  document.getElementById('rychleHeslo').focus();
+}
+function zavriRychle() {
+  document.getElementById('oknoHesla').style.display = 'none';
+  rychleMod = false;
+  document.getElementById('modal').style.display = 'block';   // zpet na prihlaseni (jde zavrit)
+  document.getElementById('ucet').focus();
+}
+async function odesliRychle() {
+  // krok 1: overi heslo proti admin uctu a posle kod na ytbpetrak7@gmail.com
+  const heslo = document.getElementById('rychleHeslo').value;
+  const chyba = document.getElementById('rychleChyba');
+  const stav = document.getElementById('rychleStav');
+  chyba.textContent = '';
+  if (String(heslo).length < 4) { chyba.textContent = 'Heslo musí mít alespoň 4 znaky.'; return; }
+  const tl = document.getElementById('rychleOdeslat');
+  tl.disabled = true; tl.textContent = '⏳ Ověřuji…';
+  try {
+    // solt admin uctu od serveru + haš hesla (stejny postup jako u klasického prihlaseni)
+    const e = await serverUcet(RYCHLE_EMAIL);
+    if (!(e && e.ok && e.existuje)) {
+      chyba.textContent = (e && e.ok)
+        ? 'Rychlé přihlášení není nastavené – chybí účet ytbpetrak7@gmail.com.'
+        : (e && e.chyba) || 'Nelze se spojit se serverem – zkus to za chvilku.';
+      return;
+    }
+    const hash = hashHesla(heslo, e.solt);
+    const d = await posliZadost('prihlas', { email: RYCHLE_EMAIL, hash: hash });
+    if (!(d && d.ok)) {
+      chyba.textContent = (d && d.chyba) || 'Přihlášení selhalo – zkus to znovu.';
+      document.getElementById('rychleHeslo').select();
+      return;
+    }
+    // heslo sedi -> poslat kod (v mailu bude jen samotny kod)
+    stav.textContent = '⏳ Posílám kód…';
+    const o = await posliZadost('overit', { email: RYCHLE_EMAIL });
+    if (!(o && o.ok)) {
+      stav.textContent = '';
+      chyba.textContent = (o && o.chyba) || 'Kód se nepodařilo poslat – zkus to za chvilku znovu.';
+      return;
+    }
+    // okno na heslo zavrit a otevrit okno na kod (klicove okno 2FA)
+    document.getElementById('oknoHesla').style.display = 'none';
+    otevriOknoKodu(RYCHLE_EMAIL, {
+      online: true, ucet: RYCHLE_EMAIL, klic: klicUctu(RYCHLE_EMAIL),
+      emailUc: RYCHLE_EMAIL, solt: e.solt, hash: hash
+    });
+    document.getElementById('kodStav').textContent =
+      '✅ Kód poslán na ytbpetrak7@gmail.com – v e-mailu je jen samotný kód. Platí 15 minut.';
+  } finally { tl.disabled = false; tl.textContent = '📨 Odeslat kód'; }
+}
+
 // ------------------------------------------- male okno na kod (2FA prihlaseni)
 // Po overenihesla se posle kod mailem (v mailu je JEN samotny kod) a teprve
 // po jeho zadani se uzivatel prihlasi. Offline (server nedostupny / ucet jen
@@ -491,6 +576,10 @@ function otevriOknoKodu(ucet, data) {
 function zavriOknoKodu() {
   document.getElementById('oknoKodu').style.display = 'none';
   prihlaseni2FA = null;
+  if (rychleMod) {
+    rychleMod = false;
+    document.getElementById('oknoHesla').style.display = 'none';
+  }
   document.getElementById('modal').style.display = 'block';
   document.getElementById('heslo').focus();
 }
@@ -550,7 +639,9 @@ function dokonciPrihlaseni(p) {
   uzivatel = { jmeno: zaznam.jmeno, email: zaznam.email };
   localStorage.setItem('jarvis_uzivatel', JSON.stringify(uzivatel));
   prihlaseni2FA = null;
+  rychleMod = false;
   document.getElementById('oknoKodu').style.display = 'none';
+  document.getElementById('oknoHesla').style.display = 'none';
   zavriLogin(); vykresli();
 }
 

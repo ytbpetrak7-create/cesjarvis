@@ -602,8 +602,8 @@ def _pozadi(nazev):
 
 def _vysilani(klic, nazev):
     return ("event_broadcast",
-            {"BROADCAST_OPTION": ("SHADOW", "event_broadcast_menu",
-                                  {"BROADCAST_OPTION": [nazev, klic]})}, {})
+            {"BROADCAST_INPUT": ("SHADOW", "event_broadcast_menu",
+                                 {"BROADCAST_OPTION": [nazev, klic]})}, {})
 
 
 def _smer_na(nazev):

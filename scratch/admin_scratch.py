@@ -577,7 +577,11 @@ def _promenna(klic, nazev):
 
 def _polozka(seznam, klic, index=1):
     """Blok 'prvek ze seznamu' jako reporter."""
-    return ("BLK", "data_itemoflist", {"INDEX": _cislo(index)},
+    if isinstance(index, tuple):
+        idx = index          # reporter (treba promenna Uroven) jako index
+    else:
+        idx = _cislo(index)  # ciselny literal
+    return ("BLK", "data_itemoflist", {"INDEX": idx},
             {"LIST": [seznam, klic]})
 
 

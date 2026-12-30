@@ -183,13 +183,19 @@ def naplanuj(zadani):
         "zadani": u,
         "bludiste": any(s in u for s in ("bludist", "labyrint", "maze", "bloud")),
         "skok": any(s in u for s in ("skac", "skakaj", "skace", "skakani", "skok",
-                                      "jump", "platform", "poskak", "vyskoc")),
+                                      "jump", "platform", "poskak", "vyskoc",
+                                      "parkour")),
         "mys_pozadavek": any(s in u for s in (
             "ovladani mysi", "ovladat mysi", "ovladana mysi", "pomoci mysi",
             "pohyb mysi", "klikanim", "kliknutim", "kurzor", "kursor",
             "sleduje mys", "nasleduje mys", "k mysi", "za mysi")),
         "padani": any(s in u for s in ("padaj", "padat", "pada ", "padaji", "spad",
                                        "zhora", "z hora", "shora", "z vrchu", "seshora")),
+        # tezkezarny: strelec (razeni po nepriteli) a vyhybani se prekazkam
+        "strelec": any(s in u for s in ("strel", "stril", "shoot", "kanon",
+                                        "palba", "vystrel", "strile")),
+        "prekazky": any(s in u for s in ("prekazk", "vyhyb", "uhyb", "zavod",
+                                         "dodge", "uhýb", "parkour")),
         "sber_slova": any(s in u for s in ("sber", "sbir", "zbir", "zbira", "zbirat",
                                            "sebrat", "sebere", "nasbirat", "lapa",
                                            "pocitej", "pocitadlo", "skore", "body")),
@@ -255,6 +261,37 @@ def naplanuj(zadani):
     if plan["mys"]:
         plan["skok"] = False
 
+    # ---- tezsizarny: strelec a vyhybani se prekazkam ----
+    if plan["bludiste"]:
+        plan["strelec"] = plan["prekazky"] = False
+    if plan["strelec"]:
+        # strelec: mezernik strili, sipky hybou, nepritel pada dolu
+        plan["prekazky"] = plan["padani"] = plan["mys"] = plan["skok"] = False
+        if nepritel is None:
+            nepritel = ("prisera", "Příšera")
+        if not nalezy and hrac[0] == "kocka":
+            hrac = ("raketa", "Raketa")   # vychozi postava strelecky
+        if plan["tema"] == "nebe" and not any(s in u for s in ("nebe", "nebi", "oblak")):
+            plan["tema"] = "vesmir"
+        plan["rychlost_nepritele"] = max(3, plan["rychlost_nepritele"])
+        plan["sber"] = True              # skore za trefy
+        plan["cil"] = None               # cil se ve strelecke nesbira
+        plan["nepritel"] = nepritel
+        plan["hrac"] = hrac
+    elif plan["prekazky"]:
+        # prekazky jedou proti hraci, skore roste s uhnutimi
+        plan["padani"] = False
+        plan["sber"] = True
+        # druha postava (nebo nepritel) je prekazka, ne sbirany predmet
+        if plan["nepritel"]:
+            plan["prekazka"] = plan["nepritel"]
+            plan["nepritel"] = None
+        elif plan["cil"] and not plan["sber_slova"]:
+            plan["prekazka"] = plan["cil"]
+        plan["cil"] = None               # ve hre na vyhybani se nic nesbira
+        if plan.get("prekazka") is None:
+            plan["prekazka"] = ("kamen", "Překážka")
+
     return _dokonci(plan)
 
 
@@ -267,14 +304,41 @@ def _dokonci(plan):
     casti = []
     if plan["bludiste"]:
         casti.append("bludiste")
+    if plan.get("strelec"):
+        casti.append("strelec")
+    if plan.get("prekazky"):
+        casti.append("prekazky")
     casti.append(hrac[0])
     if cil:
         casti.append(cil[0])
     if nepritel:
         casti.append(nepritel[0])
+    if plan.get("prekazka"):
+        casti.append(plan["prekazka"][0])
     plan["nazev"] = "_".join(casti)
 
     # kratky popis pro Jarvise
+    if plan.get("strelec"):
+        veta = (f"{hrac[1]} střílí po nepříteli {nepritel[1].lower()} - šipky tě "
+                f"vedou, mezerník pálí, skóre roste za každou trefu")
+        if plan.get("uprava"):
+            veta = "Upraveno: " + veta[0].lower() + veta[1:]
+        plan["popis"] = veta
+        return plan
+    if plan.get("prekazky"):
+        pk = plan["prekazka"][1]
+        if pk.lower() == "překážka":
+            veta = (f"{hrac[1]} se vyhýbá padajícím překážkám - šipkami uhýbáš, "
+                    f"skóre roste s každým uhnutím")
+        else:
+            veta = (f"{hrac[1]} se vyhýbá překážce {pk.lower()} - šipkami uhýbáš, "
+                    f"skóre roste s každým uhnutím")
+        if plan["skok"]:
+            veta += " a skáče mezerníkem"
+        if plan.get("uprava"):
+            veta = "Upraveno: " + veta[0].lower() + veta[1:]
+        plan["popis"] = veta
+        return plan
     if plan["mys"]:
         jak = "se pohybuje za kurzorem myši"
     elif plan["padani"]:
@@ -571,6 +635,28 @@ def _dotyk_barvy(barva):
     return ("BLK", "sensing_touchingcolor", {"COLOR": [1, [9, barva]]}, {})
 
 
+def _dotyk_okraje():
+    return ("BLK", "sensing_touchingedge", {}, {})
+
+
+def _cekej_dokud(podminka):
+    return ("control_wait_until", {"CONDITION": podminka}, {})
+
+
+def _jdi_na(nazev):
+    """Blok 'jdi na ...' - menu TO odkazuje na jmeno postavy."""
+    return ("motion_goto",
+            {"TO": ("SHADOW", "motion_goto_menu", {"TO": nazev})}, {})
+
+
+def _nebo_vice(seznam):
+    """Spoji podminky ('dotyka se X nebo Y nebo Z') do jednoho bloku."""
+    vysl = seznam[0]
+    for dalsi in seznam[1:]:
+        vysl = _nebo(vysl, dalsi)
+    return vysl
+
+
 def _promenna(klic, nazev):
     return ("BLK", "data_variable", {}, {"VARIABLE": [nazev, klic]})
 
@@ -690,6 +776,12 @@ def _konec(text):
         ("looks_sayforsecs", {"SECS": _cislo(2), "MESSAGE": _text(text)}, {}),
         ("control_stop", {}, {"STOP_OPTION": "all"}),
     ]
+
+
+def _omez(blok, okraj, prikaz, klic):
+    """Kdyz hodnota prekroci kladny/zaporny okraj, vrati ji zpet na okraj."""
+    podminka = _je_vetsi(blok, okraj) if okraj > 0 else _je_mensi(blok, okraj)
+    return _ak(podminka, [(prikaz, {klic: _cislo(okraj)}, {})])
 
 
 # ---------------------------------------------------------------------------
@@ -887,6 +979,10 @@ SVG_POSTAVY = {
     "kamen": _svg(
         '<path d="M8 46 Q6 30 20 22 Q32 12 46 22 Q56 32 50 46 Z" fill="#A9B0B8" stroke="#5F6870" stroke-width="2.5" stroke-linejoin="round"/>'
         '<path d="M22 26 Q30 20 38 26" fill="none" stroke="#7d858d" stroke-width="2" stroke-linecap="round"/>'),
+    "strela": _svg(
+        '<rect x="26" y="14" width="8" height="34" rx="4" fill="#FFE066" stroke="#C9920A" stroke-width="2"/>'
+        '<polygon points="30,4 36,18 24,18" fill="#FF9F43"/>'
+        '<circle cx="30" cy="46" r="4" fill="#FF9F43"/>'),
 }
 
 _BARVY_OBECNE = ["#FF6B6B", "#4ECDC4", "#FFD93D", "#6C5CE7", "#FF9F43", "#54A0FF", "#1DD1A1"]
@@ -1223,6 +1319,126 @@ def _skript_nepritele(plan, pozice):
     ]
 
 
+# ---------------------------------------------------------------------------
+# Tezsizarny: strelecka a vyhybani se prekazkam
+# ---------------------------------------------------------------------------
+
+def _sipky_telo(rychlost):
+    """Tele skriptu: sipky hybou postavou v ramci platna (bez narazeni do zdi)."""
+    telo = []
+    for klaves, dx in (("right arrow", rychlost), ("left arrow", -rychlost)):
+        telo.append(_ak(_klavesa(klaves), [
+            ("motion_changexby", {"DX": _cislo(dx)}, {}),
+            _omez(_xpozice(), 215 if dx > 0 else -215, "motion_setx", "X"),
+        ]))
+    for klaves, dy in (("up arrow", rychlost - 2), ("down arrow", 2 - rychlost)):
+        telo.append(_ak(_klavesa(klaves), [
+            ("motion_changeyby", {"DY": _cislo(dy)}, {}),
+            _omez(_ypozice(), 170 if dy > 0 else -170, "motion_sety", "Y"),
+        ]))
+    return telo
+
+
+def _skript_hrace_strelec(plan, pozice):
+    """Hrac strelecky: sipky ho hybou po platne, dotyk s nepritelem konci hru."""
+    px, py = pozice
+    nepritel = plan["nepritel"][1]
+    kroky = [
+        ("event_whenflagclicked", {}, {}),
+        ("motion_gotoxy", {"X": _cislo(px), "Y": _cislo(py)}, {}),
+        ("motion_pointindirection", {"DIRECTION": _cislo(90)}, {}),
+        ("looks_sayforsecs", {"SECS": _cislo(2),
+                              "MESSAGE": _text("Šipky tě vedou – mezerník pálí!")}, {}),
+    ]
+    telo = _sipky_telo(10)
+    telo.append(_ak(_dotyk(nepritel), _konec("Chytila mě příšera!")))
+    kroky.append(_navzdy(telo))
+    return kroky
+
+
+def _skript_strely(plan, hrac_nazev, nepritel_nazev):
+    """Strela: mezernik vystrelí z hrace, letí nahoru, za trefu pricte skore
+    a nepratele posle na zacatek (broadcast Trefa)."""
+    return [
+        [("event_whenflagclicked", {}, {}),
+         _jdi_na(hrac_nazev),
+         ("looks_hide", {}, {})],
+        [("event_whenkeypressed", {}, {"KEY_OPTION": "space"}),
+         _jdi_na(hrac_nazev),
+         ("looks_show", {}, {}),
+         _opakuj_dokud(
+             _nebo(_dotyk(nepritel_nazev), _dotyk_okraje()),
+             [("motion_changeyby", {"DY": _cislo(15)}, {})]),
+         _ak(_dotyk(nepritel_nazev), [
+             _zmen_promennou("v_skore", "Skóre", _cislo(1)),
+             _vysilani("b_trefa", "Trefa"),
+         ]),
+         ("looks_hide", {}, {})],
+    ]
+
+
+def _skript_nepritele_strelec(plan, pozice):
+    """Nepritel ve strelecke pada dolu, miga do stran, po trefe se vrati nahoru."""
+    px, py = pozice
+    jmeno_hrace = plan["hrac"][1]
+    rych = plan.get("rychlost_nepritele", 3)
+    nahoru = ("motion_gotoxy", {"X": _nahodne(-180, 180), "Y": _cislo(150)}, {})
+    zaklad = [
+        ("event_whenflagclicked", {}, {}),
+        nahoru,
+        ("control_wait", {"SECS": _cislo(2.3)}, {}),   # nez hrac dopoví úvod
+        _navzdy([
+            ("motion_changeyby", {"DY": _cislo(-rych)}, {}),
+            ("motion_changexby", {"DX": _nahodne(-2, 2)}, {}),
+            _omez(_xpozice(), 200, "motion_setx", "X"),
+            _ak(_je_mensi(_ypozice(), -170), [nahoru]),
+            _ak(_dotyk(jmeno_hrace), _konec("Chytila mě příšera!")),
+        ]),
+    ]
+    trefa = [
+        ("event_whenbroadcastreceived", {}, {"BROADCAST_OPTION": ["Trefa", "b_trefa"]}),
+        nahoru,
+    ]
+    return [zaklad, trefa]
+
+
+def _skript_hrace_prekazky(plan, pozice):
+    """Hrac vyhybajici se prekazkam: sipky ho hybou, dotyk s prekazkou konci hru."""
+    px, py = pozice
+    kroky = [
+        ("event_whenflagclicked", {}, {}),
+        ("motion_gotoxy", {"X": _cislo(px), "Y": _cislo(py)}, {}),
+        ("looks_sayforsecs", {"SECS": _cislo(2),
+                              "MESSAGE": _text("Uhýbej šipkami!")}, {}),
+    ]
+    telo = _sipky_telo(10)
+    telo.append(_ak(_dotyk(plan["prekazka"][1]), _konec("Narazil jsem!")))
+    kroky.append(_navzdy(telo))
+    return kroky
+
+
+def _skript_prekazky(plan, pozice, hrac_nazev):
+    """Prekazka pada zhora, miga do stran; kdyz ji hrac prenecha, pricte se skore."""
+    px, py = pozice
+    rych = max(4, int(plan.get("rychlost") or 4))
+    nahoru = ("motion_gotoxy", {"X": _nahodne(-180, 180), "Y": _cislo(150)}, {})
+    return [
+        [("event_whenflagclicked", {}, {}),
+         nahoru,
+         ("control_wait", {"SECS": _cislo(2.3)}, {}),   # nez hrac dopoví úvod
+         _navzdy([
+             ("motion_changeyby", {"DY": _cislo(-rych)}, {}),
+             ("motion_changexby", {"DX": _nahodne(-2, 2)}, {}),
+             _omez(_xpozice(), 205, "motion_setx", "X"),
+             _ak(_je_mensi(_ypozice(), -170), [
+                 _zmen_promennou("v_skore", "Skóre", _cislo(1)),
+                 nahoru,
+             ]),
+             _ak(_dotyk(hrac_nazev), _konec("Narazil jsem!")),
+         ])],
+    ]
+
+
 def sestav_projekt(plan):
     """Vrati (project_json_dict, seznam [(cesta_v_zipu, data)])."""
     levely = int(plan.get("levely") or 1) if plan["bludiste"] else 1
@@ -1242,6 +1458,15 @@ def sestav_projekt(plan):
         poz_hrace = (0, -140)
         poz_cile = (0, 175)
         poz_nepritele = (-170, 130)
+        velikost = 100
+    elif plan.get("strelec") or plan.get("prekazky"):
+        # tezke zarny: hrac dole, nepritel/prekazka nahore
+        pozadi_svg = POZADI_PODLE_TEMATU.get(plan["tema"], POZADI_NEBE)
+        barva_zdi = None
+        poz_hrace = (0, -150)
+        poz_cile = (160, 80)
+        poz_nepritele = (0, 140)
+        poz_prekazky = (0, 140)
         velikost = 100
     else:
         pozadi_svg = POZADI_PODLE_TEMATU.get(plan["tema"], POZADI_NEBE)
@@ -1275,6 +1500,8 @@ def sestav_projekt(plan):
             "l_cily": ["CilY", [b["cil"][1] for b in bl_all]],
         }
         stage_broadcasts = {"b_dalsi": "Dalsi"}
+    if plan.get("strelec"):
+        stage_broadcasts = dict(stage_broadcasts, b_trefa="Trefa")
 
     stage = {
         "isStage": True,
@@ -1322,9 +1549,16 @@ def sestav_projekt(plan):
     # hrac
     hrac_nazev = plan["hrac"][1]
     cil_nazev = plan["cil"][1] if plan["cil"] else None
-    skripty_hrace = [_skript_hrace(plan, poz_hrace, barva_zdi, cil_nazev)]
-    if plan["skok"]:
-        skripty_hrace.append(_skript_skoku())
+    if plan.get("strelec"):
+        skripty_hrace = [_skript_hrace_strelec(plan, poz_hrace)]
+    elif plan.get("prekazky"):
+        skripty_hrace = [_skript_hrace_prekazky(plan, poz_hrace)]
+        if plan["skok"]:
+            skripty_hrace.append(_skript_skoku())
+    else:
+        skripty_hrace = [_skript_hrace(plan, poz_hrace, barva_zdi, cil_nazev)]
+        if plan["skok"]:
+            skripty_hrace.append(_skript_skoku())
     pridej_postavu(hrac_nazev, plan["hrac"][0], poz_hrace, skripty_hrace,
                    rotace="left-right" if not plan["mys"] else "all around", vrstva=1)
 
@@ -1344,9 +1578,24 @@ def sestav_projekt(plan):
 
     # nepratel
     if plan["nepritel"]:
+        if plan.get("strelec"):
+            skripty_neprit = _skript_nepritele_strelec(plan, poz_nepritele)
+        else:
+            skripty_neprit = [_skript_nepritele(plan, poz_nepritele)]
         pridej_postavu(plan["nepritel"][1], plan["nepritel"][0], poz_nepritele,
-                       [_skript_nepritele(plan, poz_nepritele)],
+                       skripty_neprit, rotace="all around", vrstva=3)
+
+    # prekazka (hra na vyhybani)
+    if plan.get("prekazka"):
+        pridej_postavu(plan["prekazka"][1], plan["prekazka"][0], poz_prekazky,
+                       _skript_prekazky(plan, poz_prekazky, hrac_nazev),
                        rotace="all around", vrstva=3)
+
+    # strela (strelecka - leti nahoru po zmacknuti mezerniku)
+    if plan.get("strelec"):
+        pridej_postavu("Střela", "strela", poz_hrace,
+                       _skript_strely(plan, hrac_nazev, plan["nepritel"][1]),
+                       rotace="left-right", vrstva=4, vel=50)
 
     monitors = []
     if levely > 1:

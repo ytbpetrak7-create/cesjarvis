@@ -181,7 +181,12 @@ def _cas_limit(u):
     Vrati pocet vterin nebo None."""
     if not any(s in u for s in ("cas", "vterin", "sekund", "minut", "stopk")):
         return None
-    m = re.search(r"(\d+)\s*(minut|min\b|sekund|vterin|sek\b|s\b)", u)
+    # nejprve plne jednotky ('45 sekund', '2 minuty') - kdyby se nejprve
+    # hledalo i 's', cislo pred priklovou predlozkou (třeba 'level 1 s
+    # raketou a časovým limitem 45 sekund') by limit zkratilo na 5 s
+    m = re.search(r"(\d+)\s*(minut|sekund|vterin)", u)
+    if not m:
+        m = re.search(r"(\d+)\s*(min\b|sek\b|s\b)", u)
     if m:
         n = int(m.group(1))
         if m.group(2).startswith("min"):
@@ -683,11 +688,17 @@ def _blok(stav, opcode, inputs_raw, fields, parent, topLevel=False, shadow=False
     inputs = {}
     for klic, val in (inputs_raw or {}).items():
         nazev = {"SUB": "SUBSTACK", "SUB2": "SUBSTACK2"}.get(klic, klic)
-        # Scratch VM ma u cekani DURATION (ne SECS) - jinak by vubec necekalo
-        # a u mluveni (sayforsecs) je to take DURATION
-        if opcode in ("control_wait", "looks_sayforsecs") and nazev == "SECS":
-            nazev = "DURATION"
-        inputs[nazev] = _vstup(val, stav, bid)
+        # Scratch VM ma u cekani DURATION (ne SECS) - jinak by vubec necekalo.
+        # U mluveni (sayforsecs) cte DURATION stara VM i nas prehravac,
+        # ale moderni Scratch (scratch.mit.edu) ma SECS - dame oba vstupy,
+        # at bublinky funguji v prehravaci i po nahrani do skutecneho Scratche.
+        if opcode == "control_wait" and nazev == "SECS":
+            inputs["DURATION"] = _vstup(val, stav, bid)
+        elif opcode == "looks_sayforsecs" and nazev == "SECS":
+            inputs["SECS"] = _vstup(val, stav, bid)
+            inputs["DURATION"] = _vstup(val, stav, bid)
+        else:
+            inputs[nazev] = _vstup(val, stav, bid)
     pol_fields = {k: _pole(v) for k, v in (fields or {}).items()}
     blok = {
         "opcode": opcode,
@@ -2318,8 +2329,14 @@ if (typeof window.NotVirtualMachine === "undefined") {
         // mel k dispozici (kdyby se mys jeste nedotkla platna)
         vm.postIOData("mouse", {x: 470, y: 30, isDown: false, inCanvas: true,
                                 canvasWidth: 480, canvasHeight: 360});
-        stavEl.textContent = "✅ Projekt spuštěn – hraj. Zelená vlaječka = restart, Stop = zastavit.";
-        zelenav();
+        if (%(auto)s) {
+            stavEl.textContent = "✅ Projekt spuštěn – hraj. Zelená vlaječka = restart, Stop = zastavit.";
+            zelenav();
+        } else {
+            // Hra s časovým limitem neodpočítává sama od načtení stránky -
+            // odpočet začne, až hráč klikne na zelenou vlaječku.
+            stavEl.textContent = "✅ Projekt spuštěn – ale klikni na zelenou vlaječku, hra s časovým limitem začne až po kliknutí.";
+        }
     }).catch(function (err) {
         chyba("Projekt se nepodarilo nacist: " + (err && err.message ? err.message : err));
     });
@@ -2364,7 +2381,14 @@ def vytvor_html(cesta_sb3, slozka=None):
     if os.path.isfile(vm_cesta):
         with open(vm_cesta, encoding="utf-8", errors="replace") as f:
             vm_js = f.read().replace("</script", "<\\/script")
-    html = _HTML_SABLONA % {"nazev": nazev, "vm": vm_js, "data": data}
+    # Hra s casovym limitem nesmi odpoctavat sama od nacteni stranky -
+    # jinak by "vyprsel cas" prislo, nez hrac vubec klikne na vlajecku.
+    # Soubor ma predponu scratch_ (scratch_raketa.sb3), plan nazev bez ni.
+    plan_posl = _POSLEDNI.get("plan") or {}
+    jmeno = nazev[8:] if nazev.startswith("scratch_") else nazev
+    auto = 0 if (plan_posl.get("nazev") == jmeno and plan_posl.get("cas")) else 1
+    html = _HTML_SABLONA % {"nazev": nazev, "vm": vm_js, "data": data,
+                            "auto": auto}
     cesta_html = os.path.join(slozka, f"{nazev}.html")
     with open(cesta_html, "w", encoding="utf-8") as f:
         f.write(html)

@@ -176,6 +176,52 @@ def _najdi_postavy(u):
     return out
 
 
+def _cas_limit(u):
+    """Najde casovy limit v textu ('30 vterin', 'dve minuty', 'casovy limit').
+    Vrati pocet vterin nebo None."""
+    if not any(s in u for s in ("cas", "vterin", "sekund", "minut", "stopk")):
+        return None
+    m = re.search(r"(\d+)\s*(minut|min\b|sekund|vterin|sek\b|s\b)", u)
+    if m:
+        n = int(m.group(1))
+        if m.group(2).startswith("min"):
+            n *= 60
+        return max(5, min(600, n))
+    # slovem: 'pet vterin', 'dva minuty'
+    tokens = re.findall(r"[a-z0-9]+", u)
+    for i, tok in enumerate(tokens):
+        for slovo, cislo in _CISLA_SLOVA:
+            if tok.startswith(slovo):
+                okoli = " ".join(tokens[i + 1:i + 3])
+                if any(s in okoli for s in ("vterin", "sekund")):
+                    return max(5, min(600, cislo))
+                if "minut" in okoli:
+                    return max(5, min(600, cislo * 60))
+                break
+    return 60   # 'casovy limit' bez cisla -> minuta
+
+
+def _pocet_otazek(u, vychozi=5):
+    """Pocet otazek ve kvizu ('5 otazek', 'tri otazky')."""
+    if not any(s in u for s in ("otazk", "kviz")):
+        return vychozi
+    m = re.search(r"(\d+)\s*otazk", u)
+    if m:
+        n = int(m.group(1))
+    else:
+        n = vychozi
+        tokens = re.findall(r"[a-z0-9]+", u)
+        for i, tok in enumerate(tokens):
+            for slovo, cislo in _CISLA_SLOVA:
+                if tok.startswith(slovo) and "otazk" in " ".join(tokens[i + 1:i + 3]):
+                    n = cislo
+                    break
+            else:
+                continue
+            break
+    return max(3, min(10, n))
+
+
 def naplanuj(zadani):
     """Precte volne zadani a vrati plan projektu (co a jak se ma udelat)."""
     u = re.sub(r"\s+", " ", _bez(zadani)).strip()
@@ -196,6 +242,12 @@ def naplanuj(zadani):
                                         "palba", "vystrel", "strile")),
         "prekazky": any(s in u for s in ("prekazk", "vyhyb", "uhyb", "zavod",
                                          "dodge", "uhýb", "parkour")),
+        # dalsi zarny: pong, kviz a pribeh (animace)
+        "pong": any(s in u for s in ("pong", "odbij", "odraze", "odbijeni",
+                                     "palk", "tenis")),
+        "kviz": any(s in u for s in ("kviz", "otazk", "anket")),
+        "pribeh": any(s in u for s in ("pohadk", "pribeh", "animac", "animuj",
+                                       "vyprav", "rozprav")),
         "sber_slova": any(s in u for s in ("sber", "sbir", "zbir", "zbira", "zbirat",
                                            "sebrat", "sebere", "nasbirat", "lapa",
                                            "pocitej", "pocitadlo", "skore", "body")),
@@ -212,6 +264,12 @@ def naplanuj(zadani):
         plan["tema"] = "vesmir"
     elif any(s in u for s in ("more", "voda", "podvod")):
         plan["tema"] = "more"
+
+    # casovy limit a postupne zrychlovani (plati pro hry)
+    plan["cas"] = _cas_limit(u)
+    plan["zrychluje"] = any(s in u for s in (
+        "zrychluj", "zrychluje", "zrychleni", "postupne", "postupem",
+        "tim dal", "tim vic", "tim vice", "dale rychlej", "s kazdym bodem"))
 
     nalezy = _najdi_postavy(u)
     chci_nepritele = any(s in u for s in (
@@ -261,9 +319,39 @@ def naplanuj(zadani):
     if plan["mys"]:
         plan["skok"] = False
 
-    # ---- tezsizarny: strelec a vyhybani se prekazkam ----
+    # ---- dalsi zarny: pong, kviz, pribeh ----
     if plan["bludiste"]:
         plan["strelec"] = plan["prekazky"] = False
+        plan["pong"] = plan["kviz"] = plan["pribeh"] = False
+    if plan["pong"]:
+        # palka odrazi micek - zanr ma pevne postavy a skore za odrazeni
+        plan["kviz"] = plan["pribeh"] = False
+        plan["strelec"] = plan["prekazky"] = plan["padani"] = False
+        plan["mys"] = plan["skok"] = False
+        plan["nepritel"] = None
+        plan["sber"] = True
+        plan["hrac"] = ("palka", "Pálka")
+        plan["cil"] = ("micek", "Míček")
+    elif plan["kviz"]:
+        # kviz: odpovidas psanim, skore je pocet spravnych odpovedi
+        plan["pribeh"] = plan["strelec"] = plan["prekazky"] = False
+        plan["pong"] = plan["padani"] = plan["mys"] = plan["skok"] = False
+        plan["nepritel"] = None
+        plan["cil"] = None
+        plan["sber"] = True
+        plan["cas"] = None                # na kviz bezi cas, nema smysl
+        plan["otazky"] = _pocet_otazek(u)
+        plan["banka"] = ("zvirata" if any(s in u for s in ("zvir", "zvirat", "zvire"))
+                         else "obecne")
+    elif plan["pribeh"]:
+        # pribeh: postava rika vetu za vetou a meni se pozadi
+        plan["strelec"] = plan["prekazky"] = plan["pong"] = False
+        plan["padani"] = plan["mys"] = plan["skok"] = False
+        plan["nepritel"] = None
+        plan["sber"] = False
+        plan["cas"] = None
+
+    # ---- tezsizarny: strelec a vyhybani se prekazkam ----
     if plan["strelec"]:
         # strelec: mezernik strili, sipky hybou, nepritel pada dolu
         plan["prekazky"] = plan["padani"] = plan["mys"] = plan["skok"] = False
@@ -304,6 +392,12 @@ def _dokonci(plan):
     casti = []
     if plan["bludiste"]:
         casti.append("bludiste")
+    if plan.get("pong"):
+        casti.append("pong")
+    if plan.get("kviz"):
+        casti.append("kviz")
+    if plan.get("pribeh"):
+        casti.append("pribeh")
     if plan.get("strelec"):
         casti.append("strelec")
     if plan.get("prekazky"):
@@ -321,11 +415,7 @@ def _dokonci(plan):
     if plan.get("strelec"):
         veta = (f"{hrac[1]} střílí po nepříteli {nepritel[1].lower()} - šipky tě "
                 f"vedou, mezerník pálí, skóre roste za každou trefu")
-        if plan.get("uprava"):
-            veta = "Upraveno: " + veta[0].lower() + veta[1:]
-        plan["popis"] = veta
-        return plan
-    if plan.get("prekazky"):
+    elif plan.get("prekazky"):
         pk = plan["prekazka"][1]
         if pk.lower() == "překážka":
             veta = (f"{hrac[1]} se vyhýbá padajícím překážkám - šipkami uhýbáš, "
@@ -335,36 +425,51 @@ def _dokonci(plan):
                     f"skóre roste s každým uhnutím")
         if plan["skok"]:
             veta += " a skáče mezerníkem"
-        if plan.get("uprava"):
-            veta = "Upraveno: " + veta[0].lower() + veta[1:]
-        plan["popis"] = veta
-        return plan
-    if plan["mys"]:
-        jak = "se pohybuje za kurzorem myši"
-    elif plan["padani"]:
-        jak = "se ovládá šipkami doleva a doprava"
-    elif plan["bludiste"]:
-        jak = "se šipkami prochází bludištěm"
+    elif plan.get("pong"):
+        veta = ("Pálka odráží míček - šipkami vedeš pálku, "
+                "skóre roste za každé odražení, minutí znamená konec")
+    elif plan.get("kviz"):
+        o = plan.get("otazky", 5)
+        o_tema = " o zvířatech" if plan.get("banka") == "zvirata" else ""
+        veta = (f"Kvíz{o_tema}: {o} otázek, odpovídáš psaním do okénka, "
+                f"skóre je počet správných odpovědí")
+    elif plan.get("pribeh"):
+        s_kym = f" a {cil[1]}" if cil else ""
+        veta = (f"Příběh: {hrac[1]}{s_kym} vypráví tři scény - postava mluví, "
+                f"klouže na místo a pozadí se mění")
     else:
-        jak = "se ovládá šipkami"
-    if plan["skok"]:
-        jak += " a skáče mezerníkem"
-    veta = f"{hrac[1]} {jak}"
-    if cil:
-        if plan["sber"]:
-            veta += f" a sbírá předmět {cil[1]} (počítá se skóre)"
-            if plan["padani"]:
-                veta += f", {cil[1]} padá náhodně shora"
-                if plan.get("rychlost", 4) >= 6:
-                    veta += " (rychle)"
-                elif plan.get("rychlost", 4) <= 2:
-                    veta += " (pomalu)"
+        if plan["mys"]:
+            jak = "se pohybuje za kurzorem myši"
+        elif plan["padani"]:
+            jak = "se ovládá šipkami doleva a doprava"
+        elif plan["bludiste"]:
+            jak = "se šipkami prochází bludištěm"
         else:
-            veta += f" a vyhraje, když se dotkne předmětu {cil[1]}"
-            if plan["bludiste"] and int(plan.get("levely") or 1) > 1:
-                veta += f" (úrovně: {plan['levely']})"
-    if nepritel:
-        veta += f". Pozor, {nepritel[1].lower()} ho pronásleduje a nesmí ho chytit"
+            jak = "se ovládá šipkami"
+        if plan["skok"]:
+            jak += " a skáče mezerníkem"
+        veta = f"{hrac[1]} {jak}"
+        if cil:
+            if plan["sber"]:
+                veta += f" a sbírá předmět {cil[1]} (počítá se skóre)"
+                if plan["padani"]:
+                    veta += f", {cil[1]} padá náhodně shora"
+                    if plan.get("rychlost", 4) >= 6:
+                        veta += " (rychle)"
+                    elif plan.get("rychlost", 4) <= 2:
+                        veta += " (pomalu)"
+            else:
+                veta += f" a vyhraje, když se dotkne předmětu {cil[1]}"
+                if plan["bludiste"] and int(plan.get("levely") or 1) > 1:
+                    veta += f" (úrovně: {plan['levely']})"
+        if nepritel:
+            veta += f". Pozor, {nepritel[1].lower()} ho pronásleduje a nesmí ho chytit"
+
+    # spolecne doplnky ke vsem hrám
+    if plan.get("cas"):
+        veta += f" - časový limit {plan['cas']} s"
+    if plan.get("zrychluje"):
+        veta += " - postupně se zrychluje"
     if plan.get("uprava"):
         veta = "Upraveno: " + veta[0].lower() + veta[1:]
     plan["popis"] = veta
@@ -983,6 +1088,12 @@ SVG_POSTAVY = {
         '<rect x="26" y="14" width="8" height="34" rx="4" fill="#FFE066" stroke="#C9920A" stroke-width="2"/>'
         '<polygon points="30,4 36,18 24,18" fill="#FF9F43"/>'
         '<circle cx="30" cy="46" r="4" fill="#FF9F43"/>'),
+    "palka": _svg(
+        '<rect x="5" y="23" width="50" height="14" rx="7" fill="#E8556D" stroke="#A93149" stroke-width="2.5"/>'
+        '<rect x="9" y="26" width="42" height="4" rx="2" fill="#F79AAC"/>'),
+    "micek": _svg(
+        '<circle cx="30" cy="30" r="21" fill="#FFF6D6" stroke="#E0A800" stroke-width="2.5"/>'
+        '<path d="M17 21 Q30 11 43 21" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"/>'),
 }
 
 _BARVY_OBECNE = ["#FF6B6B", "#4ECDC4", "#FFD93D", "#6C5CE7", "#FF9F43", "#54A0FF", "#1DD1A1"]
@@ -1382,13 +1493,14 @@ def _skript_nepritele_strelec(plan, pozice):
     px, py = pozice
     jmeno_hrace = plan["hrac"][1]
     rych = plan.get("rychlost_nepritele", 3)
+    dy = _zrychlujici(rych, 0.4, 12, smer=-1) if plan.get("zrychluje") else _cislo(-rych)
     nahoru = ("motion_gotoxy", {"X": _nahodne(-180, 180), "Y": _cislo(150)}, {})
     zaklad = [
         ("event_whenflagclicked", {}, {}),
         nahoru,
         ("control_wait", {"SECS": _cislo(2.3)}, {}),   # nez hrac dopoví úvod
         _navzdy([
-            ("motion_changeyby", {"DY": _cislo(-rych)}, {}),
+            ("motion_changeyby", {"DY": dy}, {}),
             ("motion_changexby", {"DX": _nahodne(-2, 2)}, {}),
             _omez(_xpozice(), 200, "motion_setx", "X"),
             _ak(_je_mensi(_ypozice(), -170), [nahoru]),
@@ -1417,17 +1529,35 @@ def _skript_hrace_prekazky(plan, pozice):
     return kroky
 
 
+def _zrychlujici(zaklad, nasobek=0.5, maximum=None, smer=1):
+    """Rychlost jako reportér: smer * min(zaklad + skore*nasobek, maximum).
+    Pouzije se u zadani typu 'postupne se zrychluje'."""
+    soucet = ("BLK", "operator_add",
+              {"OPERAND1": _cislo(zaklad),
+               "OPERAND2": ("BLK", "operator_multiply",
+                            {"OPERAND1": _promenna("v_skore", "Skóre"),
+                             "OPERAND2": _cislo(nasobek)}, {})}, {})
+    if maximum:
+        soucet = ("BLK", "operator_min",
+                  {"OPERAND1": soucet, "OPERAND2": _cislo(maximum)}, {})
+    if smer < 0:
+        soucet = ("BLK", "operator_multiply",
+                  {"OPERAND1": _cislo(-1), "OPERAND2": soucet}, {})
+    return soucet
+
+
 def _skript_prekazky(plan, pozice, hrac_nazev):
     """Prekazka pada zhora, miga do stran; kdyz ji hrac prenecha, pricte se skore."""
     px, py = pozice
     rych = max(4, int(plan.get("rychlost") or 4))
+    dy = _zrychlujici(rych, smer=-1) if plan.get("zrychluje") else _cislo(-rych)
     nahoru = ("motion_gotoxy", {"X": _nahodne(-180, 180), "Y": _cislo(150)}, {})
     return [
         [("event_whenflagclicked", {}, {}),
          nahoru,
          ("control_wait", {"SECS": _cislo(2.3)}, {}),   # nez hrac dopoví úvod
          _navzdy([
-             ("motion_changeyby", {"DY": _cislo(-rych)}, {}),
+             ("motion_changeyby", {"DY": dy}, {}),
              ("motion_changexby", {"DX": _nahodne(-2, 2)}, {}),
              _omez(_xpozice(), 205, "motion_setx", "X"),
              _ak(_je_mensi(_ypozice(), -170), [
@@ -1437,6 +1567,224 @@ def _skript_prekazky(plan, pozice, hrac_nazev):
              _ak(_dotyk(hrac_nazev), _konec("Narazil jsem!")),
          ])],
     ]
+
+
+# ---------------------------------------------------------------------------
+# Dalsi zarny: pong, kviz a pribeh + casovy limit
+# ---------------------------------------------------------------------------
+
+def _skript_hrace_pong(plan, pozice):
+    """Palka: sipky ji hybaji doleva/doprava v ramci platna."""
+    px, py = pozice
+    kroky = [
+        ("event_whenflagclicked", {}, {}),
+        ("motion_gotoxy", {"X": _cislo(px), "Y": _cislo(py)}, {}),
+        ("looks_sayforsecs", {"SECS": _cislo(2),
+                              "MESSAGE": _text("Odrážej míček šipkami!")}, {}),
+    ]
+    telo = []
+    for klaves, dx in (("right arrow", 12), ("left arrow", -12)):
+        telo.append(_ak(_klavesa(klaves), [
+            ("motion_changexby", {"DX": _cislo(dx)}, {}),
+            _omez(_xpozice(), 205 if dx > 0 else -205, "motion_setx", "X"),
+        ]))
+    kroky.append(_navzdy(telo))
+    return kroky
+
+
+def _skript_micek(plan, pozice):
+    """Micek pada dolu, odrazi se od palky (skore +1) a od okraju.
+    Kdyz mine palku a spadne dolu, je konec hry."""
+    px, py = pozice
+    krok = _zrychlujici(8, 0.5, 15) if plan.get("zrychluje") else _cislo(8)
+    return [
+        [("event_whenflagclicked", {}, {}),
+         ("motion_gotoxy", {"X": _cislo(px), "Y": _cislo(py)}, {}),
+         ("motion_pointindirection", {"DIRECTION": _nahodne(150, 210)}, {}),
+         ("control_wait", {"SECS": _cislo(2.3)}, {}),   # nez hrac dopoví úvod
+         _navzdy([
+             ("motion_movesteps", {"STEPS": krok}, {}),
+             ("motion_ifonedgebounce", {}, {}),
+             _ak(_dotyk(plan["hrac"][1]), [
+                 _zmen_promennou("v_skore", "Skóre", _cislo(1)),
+                 ("motion_pointindirection", {"DIRECTION": _nahodne(-60, 60)}, {}),
+             ]),
+             _ak(_je_mensi(_ypozice(), -155), _konec("Minul jsem míček!")),
+         ])],
+    ]
+
+
+# Banka otazek pro kviz. Odpovedi se maji v zadani BEZ diakritiky (uzivatel
+# ji muze psat i s ni) - proto jsou u slovnych odpovedi dve varianty.
+_OTAZKY_OBECNE = [
+    ("Kolik je 5 + 3?", ["8"]),
+    ("Kolik je 100 - 25?", ["75"]),
+    ("Kolik dní má týden?", ["7"]),
+    ("Kolik měsíců má rok?", ["12"]),
+    ("Kolik stupňů má rovný úhel?", ["90"]),
+    ("Kolik nohou má pavouk?", ["8"]),
+    ("Kolik žil má karetní karta?", ["5"]),
+    ("Kolik kostí má dospělý člověk?", ["206"]),
+    ("Jaká je největší planeta?", ["jupiter"]),
+    ("Jak se jmenuje hvězda, kterou hřeje Zemi?", ["slunce"]),
+]
+_OTAZKY_ZVIRATA = [
+    ("Kolik nohou má pavouk?", ["8"]),
+    ("Kolik nohou má brouk?", ["6"]),
+    ("Kolik očí má pavouk?", ["8"]),
+    ("Co jedí pandy?", ["bambus"]),
+    ("Co jedí krávy?", ["trava", "tráva"]),
+    ("Jaké zvíře je nejrychlejší?", ["gepard"]),
+    ("Jak se jmenuje mládě kočky?", ["kote", "koťě"]),
+    ("Jak se jmenuje mládě psa?", ["stene", "štěně"]),
+    ("Kolik je 3 a 4 dohromady?", ["7"]),
+]
+
+
+def _skript_kviz(plan):
+    """Kviz: otazka za otazkou, odpoved se pise do okénka, skore = pocet
+    spravnych odpovedi. Na konci je souhrn a konec."""
+    banka = list(_OTAZKY_ZVIRATA if plan.get("banka") == "zvirata"
+                 else _OTAZKY_OBECNE)
+    pocet = min(int(plan.get("otazky") or 5), len(banka))
+    otazky = random.sample(banka, pocet)
+    odpoved = ("BLK", "sensing_answer", {}, {})
+    kroky = [
+        ("event_whenflagclicked", {}, {}),
+        _nastav_promennou("v_skore", "Skóre", _cislo(0)),
+        ("looks_sayforsecs", {"SECS": _cislo(2),
+                              "MESSAGE": _text("Odpovídej psaním do okénka!")}, {}),
+    ]
+    for otazka, varianty in otazky:
+        spravne = varianty[0]
+        podminka = None
+        for v in varianty:
+            rovno = ("BLK", "operator_equals",
+                     {"OPERAND1": odpoved, "OPERAND2": _text(v)}, {})
+            podminka = rovno if podminka is None else _nebo(podminka, rovno)
+        kroky += [
+            ("sensing_askandwait", {"QUESTION": _text(otazka)}, {}),
+            _ak(podminka, [
+                _zmen_promennou("v_skore", "Skóre", _cislo(1)),
+                ("looks_sayforsecs", {"SECS": _cislo(1.2),
+                                      "MESSAGE": _text("Správně!")}, {}),
+            ]),
+            _ak(("BLK", "operator_not", {"OPERAND": podminka}, {}), [
+                ("looks_sayforsecs",
+                 {"SECS": _cislo(2.5),
+                  "MESSAGE": _text(f"Správně ne – správná odpověď: {spravne}")}, {}),
+            ]),
+        ]
+    kroky += [
+        ("looks_sayforsecs",
+         {"SECS": _cislo(3),
+          "MESSAGE": ("BLK", "operator_join",
+                      {"STRING1": _text("Konec kvízu – skóre: "),
+                       "STRING2": _promenna("v_skore", "Skóre")}, {})}, {}),
+        ("control_stop", {}, {"STOP_OPTION": "all"}),
+    ]
+    return kroky
+
+
+# Tri sceny pro pribeh (den, vecer, noc) - meni se jako pozadi stage
+_POZADI_SCENY = [
+    ('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360">'
+     '<rect width="480" height="360" fill="#CFE8FF"/>'
+     '<rect y="290" width="480" height="70" fill="#8FD18F"/>'
+     '<circle cx="410" cy="55" r="30" fill="#FFD34E"/>'
+     '<rect x="60" y="225" width="90" height="65" fill="#E8A86A"/>'
+     '<polygon points="45,230 105,188 165,230" fill="#C0532F"/>'
+     '<rect x="92" y="252" width="26" height="38" fill="#7A4A24"/>'
+     '</svg>'),
+    ('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360">'
+     '<rect width="480" height="360" fill="#F7B267"/>'
+     '<rect y="290" width="480" height="70" fill="#5E9E62"/>'
+     '<circle cx="410" cy="255" r="34" fill="#FF8C42"/>'
+     '<rect x="60" y="225" width="90" height="65" fill="#B87A4B"/>'
+     '<polygon points="45,230 105,188 165,230" fill="#8A4526"/>'
+     '<rect x="92" y="252" width="26" height="38" fill="#5A3218"/>'
+     '</svg>'),
+    ('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360">'
+     '<rect width="480" height="360" fill="#141B3D"/>'
+     '<rect y="290" width="480" height="70" fill="#2E5B3A"/>'
+     '<circle cx="405" cy="60" r="26" fill="#F5F3CE"/>'
+     '<circle cx="394" cy="52" r="26" fill="#141B3D"/>'
+     '<circle cx="80" cy="50" r="2" fill="#fff"/><circle cx="160" cy="90" r="2" fill="#fff"/>'
+     '<circle cx="250" cy="45" r="2.5" fill="#fff"/><circle cx="330" cy="110" r="2" fill="#fff"/>'
+     '<rect x="60" y="225" width="90" height="65" fill="#3A3550"/>'
+     '<polygon points="45,230 105,188 165,230" fill="#2A2440"/>'
+     '<rect x="92" y="252" width="26" height="38" fill="#FFD98E"/>'
+     '</svg>'),
+]
+
+
+def _skript_pribeh(plan, pozice):
+    """Pribeh na tri sceny: postava vypravi vetu, na pozadi se meni den/vecer/noc
+    a postava klouze na misto. Kdyz je v zadani druha postava, privola ji."""
+    px, py = pozice
+    hrac = plan["hrac"][1]
+    cil = plan["cil"][1] if plan["cil"] else None
+    x2 = min(200, px + 80)
+    x3 = min(200, px + 160)
+    scena1 = f"Tohle je {hrac}. Bydlí v malém domku na kraji lesa."
+    scena2 = f"{hrac} se jednou vydá na cestu za dobrodružstvím."
+    scena3 = (f"Potká kamaráda {cil} a spolu pokračují dál." if cil
+              else "A tak si to žije šťastně a spokojeně.")
+    kroky = [
+        ("event_whenflagclicked", {}, {}),
+        ("motion_gotoxy", {"X": _cislo(px), "Y": _cislo(py)}, {}),
+        ("looks_show", {}, {}),
+        _pozadi("scena1"),
+        ("looks_sayforsecs", {"SECS": _cislo(2.5), "MESSAGE": _text(scena1)}, {}),
+        _pozadi("scena2"),
+        ("motion_glidesecsto", {"SECS": _cislo(2), "X": _cislo(x2),
+                                "Y": _cislo(py)}, {}),
+        ("looks_sayforsecs", {"SECS": _cislo(2.5), "MESSAGE": _text(scena2)}, {}),
+        _pozadi("scena3"),
+    ]
+    if cil:
+        kroky += [
+            _vysilani("b_scena3", "Scena3"),
+            ("control_wait", {"SECS": _cislo(2.2)}, {}),   # nez druha postava mluvi
+        ]
+    kroky += [
+        ("motion_glidesecsto", {"SECS": _cislo(2), "X": _cislo(x3),
+                                "Y": _cislo(py)}, {}),
+        ("looks_sayforsecs", {"SECS": _cislo(2.5), "MESSAGE": _text(scena3)}, {}),
+        ("looks_sayforsecs", {"SECS": _cislo(2),
+                              "MESSAGE": _text("Konec příběhu!")}, {}),
+        ("control_stop", {}, {"STOP_OPTION": "all"}),
+    ]
+    return kroky
+
+
+def _skript_pribeh_cil(plan, pozice, poz_hrace):
+    """Druha postava pribehu: na zacatku skryta, objevi se po zvolani Scena3."""
+    px, py = pozice
+    hx, hy = poz_hrace
+    cil = plan["cil"][1]
+    return [
+        [("event_whenflagclicked", {}, {}),
+         ("looks_hide", {}, {})],
+        [("event_whenbroadcastreceived", {}, {"BROADCAST_OPTION": ["Scena3", "b_scena3"]}),
+         ("motion_gotoxy", {"X": _cislo(min(215, hx + 70)), "Y": _cislo(hy + 70)}, {}),
+         ("looks_show", {}, {}),
+         ("looks_sayforsecs", {"SECS": _cislo(2),
+                               "MESSAGE": _text(f"Ahoj, já jsem {cil}!")}, {}),
+         ("motion_gotoxy", {"X": _cislo(px), "Y": _cislo(py)}, {}),
+         ("looks_sayforsecs", {"SECS": _cislo(0.5),
+                               "MESSAGE": _text("")}, {}),
+        ],
+    ]
+
+
+def _skript_casu(cas):
+    """Samostatny skript: po casovem limitu je konec hry.
+    Pouziva control_wait (v prehravaci prepsany na spolehlivy cas prohlizece)."""
+    return [
+        ("event_whenflagclicked", {}, {}),
+        ("control_wait", {"SECS": _cislo(cas)}, {}),
+    ] + _konec(f"Vypršel čas ({cas} s)!")
 
 
 def sestav_projekt(plan):
@@ -1457,6 +1805,14 @@ def sestav_projekt(plan):
         barva_zdi = None
         poz_hrace = (0, -140)
         poz_cile = (0, 175)
+        poz_nepritele = (-170, 130)
+        velikost = 100
+    elif plan.get("pong"):
+        # palka dole, micek odrazi nahoru
+        pozadi_svg = POZADI_PODLE_TEMATU.get(plan["tema"], POZADI_NEBE)
+        barva_zdi = None
+        poz_hrace = (0, -150)
+        poz_cile = (0, 60)
         poz_nepritele = (-170, 130)
         velikost = 100
     elif plan.get("strelec") or plan.get("prekazky"):
@@ -1481,8 +1837,16 @@ def sestav_projekt(plan):
     assets = []
     kost_stage, cesta, data = _kostyma(pozadi_svg, "bludiste1" if levely > 1 else "pozadi",
                                        240, 180)
-    assets.append((cesta, data))
-    stage_kostymy = [kost_stage]
+    if plan.get("pribeh"):
+        # pribeh ma tri sceny jako pozadi stage (den, vecer, noc)
+        stage_kostymy = []
+        for i, svg in enumerate(_POZADI_SCENY, 1):
+            k, c, d = _kostyma(svg, f"scena{i}", 240, 180)
+            stage_kostymy.append(k)
+            assets.append((c, d))
+    else:
+        assets.append((cesta, data))
+        stage_kostymy = [kost_stage]
     for i, b in enumerate(bl_all[1:], start=2):
         k, c, d = _kostyma(b["svg"], f"bludiste{i}", 240, 180)
         stage_kostymy.append(k)
@@ -1502,6 +1866,8 @@ def sestav_projekt(plan):
         stage_broadcasts = {"b_dalsi": "Dalsi"}
     if plan.get("strelec"):
         stage_broadcasts = dict(stage_broadcasts, b_trefa="Trefa")
+    if plan.get("pribeh") and plan.get("cil"):
+        stage_broadcasts = dict(stage_broadcasts, b_scena3="Scena3")
 
     stage = {
         "isStage": True,
@@ -1555,16 +1921,28 @@ def sestav_projekt(plan):
         skripty_hrace = [_skript_hrace_prekazky(plan, poz_hrace)]
         if plan["skok"]:
             skripty_hrace.append(_skript_skoku())
+    elif plan.get("pong"):
+        skripty_hrace = [_skript_hrace_pong(plan, poz_hrace)]
+    elif plan.get("kviz"):
+        skripty_hrace = [_skript_kviz(plan)]
+    elif plan.get("pribeh"):
+        skripty_hrace = [_skript_pribeh(plan, poz_hrace)]
     else:
         skripty_hrace = [_skript_hrace(plan, poz_hrace, barva_zdi, cil_nazev)]
         if plan["skok"]:
             skripty_hrace.append(_skript_skoku())
+    if plan.get("cas"):
+        skripty_hrace.append(_skript_casu(plan["cas"]))
     pridej_postavu(hrac_nazev, plan["hrac"][0], poz_hrace, skripty_hrace,
                    rotace="left-right" if not plan["mys"] else "all around", vrstva=1)
 
     # cil (predmet na dotyk nebo sber)
     if plan["cil"]:
-        if plan["sber"]:
+        if plan.get("pong"):
+            skripty_cile = _skript_micek(plan, poz_cile)
+        elif plan.get("pribeh"):
+            skripty_cile = _skript_pribeh_cil(plan, poz_cile, poz_hrace)
+        elif plan["sber"]:
             if plan.get("padani"):
                 skripty_cile = [_skript_padani(plan)]
             else:
@@ -1683,7 +2061,18 @@ _HTML_SABLONA = """<!DOCTYPE html>
   #stop { background:#ff6666; color:#fff; }
   #full { background:#555; color:#fff; }
   #stav { font-size:13px; color:#9ad; min-height:18px; margin-bottom:6px; }
-  #ramecek { background:#000; padding:6px; border-radius:10px; line-height:0; }
+  #ramecek { background:#000; padding:6px; border-radius:10px; line-height:0;
+             position:relative; }
+  #bublina { position:absolute; top:12px; left:50%%; transform:translateX(-50%%);
+             background:#fff; color:#111; border:2px solid #ccc; border-radius:10px;
+             padding:5px 10px; font-size:14px; line-height:1.35; max-width:430px;
+             z-index:5; pointer-events:none; }
+  #otazka { display:flex; gap:8px; align-items:center; margin:8px 0 4px; }
+  #otazkaText { font-size:14px; color:#9ad; max-width:520px; }
+  #otazkaVstup { font-size:15px; padding:7px 10px; border:0; border-radius:8px;
+                 width:240px; }
+  #otazkaOk { background:#4cbf56; color:#fff; }
+  .skryta { display:none; }
   canvas { display:block; background:#fff; border-radius:6px;
            width:min(96vw, 900px); height:auto; aspect-ratio:480/360; }
   .chyba { max-width:640px; background:#5b2b2b; padding:16px 20px; border-radius:10px;
@@ -1699,7 +2088,14 @@ _HTML_SABLONA = """<!DOCTYPE html>
   <button id="full" title="Na celou obrazovku">Celá obrazovka</button>
 </div>
 <div id="stav">Nacitam projekt...</div>
-<div id="ramecek"><canvas id="stage" width="480" height="360"></canvas></div>
+<div id="ramecek"><canvas id="stage" width="480" height="360"></canvas>
+  <div id="bublina" class="skryta"></div>
+</div>
+<div id="otazka" class="skryta">
+  <span id="otazkaText"></span>
+  <input id="otazkaVstup" autocomplete="off">
+  <button id="otazkaOk">Odpovědět</button>
+</div>
 
 <script>
 // Nektere prohlizece (treba nahled v aplikaci) zakazuji "unsafe-eval".
@@ -1810,6 +2206,52 @@ if (typeof window.NotVirtualMachine === "undefined") {
         vm.greenFlag();
     };
     window.zelenav = zelenav;
+
+    // BUBLINKA "REKNI" A OKENKO PRO ODPOVED (blok "zeptej se a cekej")
+    // Scratch VM posila udalost SAY (cil, typ, text) a QUESTION (text otazky
+    // nebo prazdny - pak je otazka ve bubline). Odpoved se posla zpet jako
+    // udalost ANSWER, na ktorou VM ceka.
+    var bublinaEl = document.getElementById("bublina");
+    var otazkaEl = document.getElementById("otazka");
+    var otazkaTextEl = document.getElementById("otazkaText");
+    var otazkaVstupEl = document.getElementById("otazkaVstup");
+    var posledniBublina = "";
+    vm.runtime.on("SAY", function (cil, typ, text) {
+        text = String(text === undefined || text === null ? "" : text);
+        if (text) {
+            posledniBublina = text;
+            bublinaEl.textContent = text;
+            bublinaEl.classList.remove("skryta");
+        } else {
+            bublinaEl.classList.add("skryta");
+        }
+    });
+    vm.runtime.on("QUESTION", function (q) {
+        if (q === null) {
+            otazkaEl.classList.add("skryta");
+            return;
+        }
+        otazkaTextEl.textContent = String(q || posledniBublina || "Odpověď:");
+        otazkaEl.classList.remove("skryta");
+        otazkaVstupEl.value = "";
+        otazkaVstupEl.focus();
+    });
+    function posliOdpoved() {
+        var odpoved = otazkaVstupEl.value;
+        otazkaEl.classList.add("skryta");
+        vm.runtime.emit("ANSWER", odpoved);
+    }
+    document.getElementById("otazkaOk").addEventListener("click", posliOdpoved);
+    otazkaVstupEl.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            posliOdpoved();
+        }
+        e.stopPropagation();   // psani nesmi posilat klavesy do hry
+    });
+    otazkaVstupEl.addEventListener("keyup", function (e) {
+        e.stopPropagation();
+    });
     vm.runtime._primitives.control_wait = function (args, util) {
         var ms = 1000 * Number(args.DURATION);
         if (!isFinite(ms) || ms < 0) ms = 0;
@@ -1826,6 +2268,14 @@ if (typeof window.NotVirtualMachine === "undefined") {
             function () { vm.runtime.emit("SAY", cil, "say", text); },
             function () { vm.runtime.emit("SAY", cil, "say", ""); });
     };
+    // Stara Scratch VM zna klouzani pod jinym nazvem (motion_glidesecstoxy),
+    // moderni soubory .sb3 maji motion_glidesecsto. Bez aliasu by blok
+    // "klouzat na sekund" v nasi verzi prohlizece vubec nefungoval.
+    if (!vm.runtime._primitives.motion_glidesecsto &&
+            vm.runtime._primitives.motion_glidesecstoxy) {
+        vm.runtime._primitives.motion_glidesecsto =
+            vm.runtime._primitives.motion_glidesecstoxy;
+    }
 
     // Prepocet na souradnice PLATNA (0..480, 0..360) - Scratch VM to chce
     // takhle a k tomu rozmery platna, jinak je pozice mysi "NaN".
@@ -1852,9 +2302,11 @@ if (typeof window.NotVirtualMachine === "undefined") {
         posliMys(souradnice(e), false, false);
     });
     window.addEventListener("keydown", function (e) {
+        if (e.target && e.target.tagName === "INPUT") return;
         vm.postIOData("keyboard", {key: e.key, keyCode: e.keyCode, isDown: true});
     });
     window.addEventListener("keyup", function (e) {
+        if (e.target && e.target.tagName === "INPUT") return;
         vm.postIOData("keyboard", {key: e.key, keyCode: e.keyCode, isDown: false});
     });
 
